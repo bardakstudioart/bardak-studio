@@ -128,6 +128,10 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
 .cat-top{display:flex;align-items:flex-start;gap:8px;margin-bottom:.75rem}
 .cat-info{flex:1}
 .cat-code{font-size:9px;color:var(--muted);margin-top:2px;font-family:monospace}
+.sku-chip{display:inline-flex;align-items:center;gap:5px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;font-weight:700;color:var(--text);background:#F3F1EC;border:1px solid var(--border);border-radius:6px;padding:2px 7px;cursor:pointer;white-space:nowrap;line-height:1.5;margin-top:4px}
+.sku-chip:hover{border-color:var(--k);background:var(--kl)}
+.sku-chip .sku-lbl{font-family:'Nunito',sans-serif;font-size:9px;font-weight:700;color:var(--muted);letter-spacing:.04em}
+.sku-chip.copied{border-color:var(--k);background:var(--kl);color:var(--k2)}
 .cat-name-input{font-weight:700;font-size:14px;border:none;background:transparent;color:var(--text);width:100%;outline:none;font-family:"Nunito",sans-serif;padding:0}
 .cat-name-input:hover{border-bottom:1.5px dashed var(--border)}
 .cat-name-input:focus{border-bottom:1.5px solid var(--k)}
@@ -1800,6 +1804,35 @@ function sortProductList(list){
   if(catSort==='za') return list.slice().sort(function(a,b){return b.name.localeCompare(a.name,'ru');});
   return list;
 }
+// SKU for Etsy = product code (or its own etsySku if set). Click copies it.
+function productSku(p){ return String(p.etsySku || p.id || ''); }
+function skuChip(p){
+  var sku = productSku(p).replace(/[^A-Za-z0-9_.\-]/g,'');
+  if(!sku) return '';
+  return '<span class="sku-chip" data-sku="'+sku+'" title="Нажмите, чтобы скопировать SKU для Etsy">'+
+         '<span class="sku-lbl">SKU</span>'+sku+'<span aria-hidden="true">📋</span></span>';
+}
+function copyText(text){
+  if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  return new Promise(function(res, rej){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly',''); ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy') ? res() : rej(); }catch(e){ rej(e); }
+    document.body.removeChild(ta);
+  });
+}
+document.addEventListener('click', function(e){
+  var chip = e.target.closest && e.target.closest('.sku-chip');
+  if(!chip) return;
+  e.preventDefault(); e.stopPropagation();
+  var sku = chip.getAttribute('data-sku');
+  copyText(sku).then(function(){
+    toast('SKU '+sku+' скопирован','ok');
+    chip.classList.add('copied'); setTimeout(function(){ chip.classList.remove('copied'); }, 1200);
+  }, function(){ toast('Не получилось скопировать — выделите SKU вручную','err'); });
+}, true);
+
 function renderCatalog(){
   var grid=document.getElementById('cat-grid');
   var list=catFilter==='all'?products:products.filter(function(p){return p.owner===catFilter;});
@@ -1817,7 +1850,7 @@ function renderCatalog(){
           '<input class="cat-price-input" type="number" value="'+p.price+'" min="0" step="500" onchange="updatePrice(\''+p.fbKey+'\',this.value)">'+
           '<span style="font-size:11px;color:var(--muted)">₩</span>'+
         '</div>'+
-        '<div class="cat-code">'+p.id+'</div>'+
+        skuChip(p)+
       '</div>'+
       '<button class="btn ic" onclick="deleteProduct(\''+p.fbKey+'\')" style="color:var(--muted);flex-shrink:0">✕</button>'+
     '</div>'+
@@ -1908,7 +1941,8 @@ function renderInventory(){
     return '<div class="inv-row">'+
       '<div>'+
         '<div style="font-weight:700;font-size:13px">'+p.name+'</div>'+
-        '<span class="bdg '+(p.owner||'k')[0]+'" style="font-size:9px;padding:1px 6px">'+ownerLabel(p.owner)+'</span>'+
+        '<span class="bdg '+(p.owner||'k')[0]+'" style="font-size:9px;padding:1px 6px">'+ownerLabel(p.owner)+'</span> '+
+        skuChip(p)+
         (p.category?'<span class="cat-tag '+(p.owner==='masha'?'m':'k')+'" style="margin-left:4px">'+p.category+'</span>':'')+
       '</div>'+
       '<div style="text-align:right;font-family:Unbounded,sans-serif;font-size:.75rem;font-weight:600;color:var(--k)">'+fmt(p.price)+'</div>'+
@@ -3030,7 +3064,7 @@ renderCatalog = function(){
             '<span style="font-size:11px;color:var(--muted)">₩</span>'+
           '</div>'+
           '<div style="display:flex;align-items:center;gap:6px;margin-top:4px">'+
-            '<div class="cat-code">'+p.id+'</div>'+
+            skuChip(p)+
             '<select class="avail-sel '+(p.availability||'available')+'" data-fbkey="'+p.fbKey+'">'+
               '<option value="available" '+(p.availability==='available'||!p.availability?'selected':'')+'>✅ В наличии</option>'+
               '<option value="unavailable" '+(p.availability==='unavailable'?'selected':'')+'>❌ Нет</option>'+
