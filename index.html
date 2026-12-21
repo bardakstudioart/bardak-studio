@@ -959,6 +959,7 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
   <div class="stats" id="orders-stats"></div>
 
   <div style="display:flex;gap:8px;margin-bottom:.75rem;align-items:center;flex-wrap:wrap">
+    <button class="btn sm" onclick="openLabelEditor()" title="Настроить наклейки, накладные и шрифты без заказа">🎨 Редактор наклеек и накладных</button>
     <button class="btn sm" id="orders-batch-print" onclick="openLabelBatch()" title="Наклейки и накладные для всех заказов «Готов к отправке» (с учётом фильтров магазина и источника)">📦 Печать: готовы к отправке</button>
     <button class="btn sm" id="orders-etsy-sync" onclick="etsySync()" style="background:#F1641E;color:#fff;border:none">🔄 Etsy: загрузить заказы</button>
     <span id="orders-etsy-info" style="font-size:12px;color:var(--muted)"></span>
@@ -3731,6 +3732,14 @@ function labelDataForOrder(order){
     comment: order.comment||'',
     source: orderSource(order)
   };
+}
+// Open the designer with no order, for the shop of whoever is logged in
+function openLabelEditor(){
+  var u = firebase.auth().currentUser;
+  var shop = (u && u.email && /feasillhin/i.test(u.email)) ? 'sealmary' : 'bardak';
+  sessionStorage.removeItem('labelBatch');
+  sessionStorage.removeItem('labelOrderData');
+  window.open('label-designer.html?shop='+shop, '_blank');
 }
 function openLabelDesigner(order){
   sessionStorage.removeItem('labelBatch');

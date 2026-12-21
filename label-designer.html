@@ -1064,6 +1064,8 @@ if(batch && batch.length){
   try{ orderData = JSON.parse(sessionStorage.getItem('labelOrderData')||'null'); }catch(e){}
 }
 if(orderData && orderData.shop) shopKey = orderData.shop;
+else { var qs = (location.search.match(/[?&]shop=(bardak|sealmary)/)||[])[1]; if(qs) shopKey = qs; }
+if(shopKey==='sealmary') document.querySelector('.logo').innerHTML = 'SealMary <span>🦭</span>';
 
 applySize();
 loadEditorTpl();
