@@ -530,7 +530,7 @@ function submitOrder(){
   };
 
   // Save to Firebase
-  db.ref('orders').push(currentOrder);
+  currentOrderKey = db.ref('orders').push(currentOrder).key;
 
   // Show payment page
   document.getElementById('pay-amount').textContent = fmt(total);
@@ -538,14 +538,12 @@ function submitOrder(){
   showPage('payment');
 }
 
+var currentOrderKey = null;
 function confirmPayment(){
   if(!currentOrder) return;
   // Update payment status
-  db.ref('orders').orderByChild('orderNum').equalTo(currentOrder.orderNum).once('value', function(snap){
-    snap.forEach(function(c){
-      db.ref('orders/'+c.key).update({paymentStatus:'awaiting_confirmation', status:'processing'});
-    });
-  });
+  // Update by key: the form must not read other customers' orders
+  if(currentOrderKey) db.ref('orders/'+currentOrderKey).update({paymentStatus:'awaiting_confirmation', status:'processing'});
   document.getElementById('success-ordernum').textContent = '№ ' + currentOrder.orderNum;
   showPage('success');
 }

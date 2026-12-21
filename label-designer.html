@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Редактор наклейки</title>
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;700&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{--k:#1D9E75;--kl:#E1F5EE;--k2:#0F6E56;--bg:#EDEDEA;--surface:#fff;--border:rgba(0,0,0,0.1);--text:#1A1A1A;--muted:#888}
@@ -47,27 +48,57 @@ input[type=color]{width:34px;height:28px;border-radius:5px;border:1px solid var(
 #ol{position:absolute;top:0;left:0;z-index:1;overflow:hidden}
 
 /* DRAG FIELDS */
-.df{position:absolute;cursor:move;line-height:1.4;padding:1px 2px;white-space:pre-wrap;word-break:break-word}
+.df{position:absolute;cursor:move;line-height:1.4;padding:1px 2px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}
 .df:hover{outline:1px dashed rgba(29,158,117,0.5)}
 .df.sel{outline:2px solid var(--k);background:rgba(29,158,117,0.06)}
+.safe{position:absolute;border:1px dashed rgba(226,75,74,0.55);pointer-events:none;z-index:0}
+.doc-tg{display:flex;background:rgba(255,255,255,0.1);border-radius:8px;padding:2px}
+.doc-tg button{font-family:'Nunito',sans-serif;font-size:12px;font-weight:700;padding:4px 10px;border:none;border-radius:6px;background:transparent;color:rgba(255,255,255,0.7);cursor:pointer}
+.doc-tg button.on{background:#fff;color:#1A1A1A}
+.df img{display:block;width:100%;height:100%;pointer-events:none}
+
+/* BATCH BAR */
+.bb{display:none;background:#FFF6E5;border-bottom:1px solid #F3D9A4;padding:.5rem 1rem;gap:8px;align-items:center;flex-wrap:wrap;flex-shrink:0}
+.bb.on{display:flex}
+.bb .tbtn{color:var(--text);border-color:#E8C98A;background:#fff}
+.bb .tbtn.green{color:#fff;background:var(--k);border-color:var(--k)}
 </style>
 </head>
 <body>
 
 <div class="tb">
-  <div class="logo">Bardak <span>Studio</span> — Наклейка</div>
+  <div class="logo">Bardak <span>Studio</span></div>
+  <div class="doc-tg">
+    <button id="doc-label" class="on" onclick="switchDoc('label')">🏷 Наклейка</button>
+    <button id="doc-slip" onclick="switchDoc('slip')">🧾 Накладная</button>
+  </div>
   <div class="sep"></div>
   <label class="tbtn">🖼 Фон<input type="file" accept="image/*" style="display:none" onchange="loadBg(this)"></label>
   <div class="sep"></div>
   <div class="sz-row">
     Ш:<input id="cw" type="number" value="150" min="50" max="500">мм
     В:<input id="ch" type="number" value="100" min="30" max="400">мм
-    <button class="tbtn" onclick="applySize()">✓</button>
+    <button class="tbtn" onclick="applySizeAndSave()">✓</button>
   </div>
   <div class="sep"></div>
-  <button class="tbtn" onclick="saveTPL()">💾 Шаблон</button>
+  <button class="tbtn" onclick="saveTPL()">💾 Шаблон в файл</button>
   <label class="tbtn">📂 Открыть<input type="file" accept=".json" style="display:none" onchange="loadTPL(this)"></label>
+  <button class="tbtn" onclick="resetTPL()" title="Вернуть раскладку по умолчанию">↺ Сброс</button>
+  <span id="autosave-lbl" style="font-size:11px;color:rgba(255,255,255,0.55)"></span>
   <button class="tbtn green" onclick="doPrint()">🖨 Печать</button>
+</div>
+
+<div class="bb" id="slipbar" style="background:#EEF6F2;border-color:#BFE3D3">
+  <span id="slip-mode-lbl" style="font-size:12px"></span>
+</div>
+
+<div class="bb" id="batchbar">
+  <b id="batch-title">📦 Пакет</b>
+  <select class="fi" id="batch-pick" style="width:auto;max-width:280px" onchange="pickBatchOrder(this.value)"></select>
+  <span style="flex:1"></span>
+  <button class="tbtn" onclick="printBatch('labels')">🖨 Все наклейки</button>
+  <button class="tbtn" onclick="printBatch('slips')">🧾 Все накладные</button>
+  <button class="tbtn green" onclick="printBatch('both')">🖨 Наклейки + накладные</button>
 </div>
 
 <div class="ws">
@@ -76,6 +107,23 @@ input[type=color]{width:34px;height:28px;border-radius:5px;border:1px solid var(
     <div>
       <div class="sh" style="margin-bottom:6px">Поля</div>
       <div id="flist" style="display:flex;flex-direction:column;gap:4px"></div>
+      <select class="fi" id="add-data" style="margin-top:6px" onchange="addDataField(this)">
+        <option value="">+ Поле из заказа…</option>
+        <option value="barcode">▮▯▮ Штрихкод № заказа</option>
+        <option value="itemsList">Список товаров (по строкам)</option>
+        <option value="items">Товары в одну строку</option>
+        <option value="total">Сумма</option>
+        <option value="date">Дата заказа</option>
+        <option value="comment">Комментарий покупателя</option>
+        <option value="shopName">Название магазина</option>
+        <option value="email">Email</option>
+        <option value="country">Страна</option>
+        <option value="order">№ заказа</option>
+        <option value="name">Имя получателя</option>
+        <option value="phone">Телефон</option>
+        <option value="addr">Адрес</option>
+        <option value="sender">Отправитель</option>
+      </select>
       <button class="tbtn" style="width:100%;margin-top:6px;color:var(--text);border-color:var(--border);justify-content:center" onclick="addCustom()">+ Своё поле</button>
     </div>
 
@@ -95,10 +143,13 @@ input[type=color]{width:34px;height:28px;border-radius:5px;border:1px solid var(
         </div>
         <div>
           <div class="fl">Шрифт</div>
-          <select class="fi" id="p-fn" onchange="upd()">
-            <option>Nunito</option><option>Arial</option><option>Georgia</option>
-            <option>Courier New</option><option>Unbounded</option>
-          </select>
+          <select class="fi" id="p-fn" onchange="upd()"></select>
+          <div class="row2" style="margin-top:4px">
+            <label class="tbtn" style="flex:1;color:var(--text);border-color:var(--border);justify-content:center">＋ Мой шрифт
+              <input type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" style="display:none" onchange="addFont(this)">
+            </label>
+            <button class="tbtn" id="font-del" style="color:#E24B4A;border-color:var(--border);display:none" title="Удалить этот шрифт из списка" onclick="deleteFont()">🗑</button>
+          </div>
         </div>
         <div>
           <div class="fl">Выравнивание</div>
@@ -107,6 +158,14 @@ input[type=color]{width:34px;height:28px;border-radius:5px;border:1px solid var(
             <button id="al-center" onclick="setAlign('center')">↔</button>
             <button id="al-right" onclick="setAlign('right')">➡</button>
           </div>
+        </div>
+        <div id="p-h-row" style="display:none">
+          <div class="fl">Высота штрихкода, мм</div>
+          <input type="number" class="fi" id="p-h" min="5" max="200" oninput="upd()">
+        </div>
+        <div>
+          <div class="fl">Ширина поля, мм (перенос строк)</div>
+          <input type="number" class="fi" id="p-w" min="5" max="500" oninput="upd()">
         </div>
         <div>
           <div class="fl">Префикс строки</div>
@@ -129,6 +188,12 @@ input[type=color]{width:34px;height:28px;border-radius:5px;border:1px solid var(
       <textarea class="fi" id="pv-addr" rows="2" style="resize:none" oninput="renderOl()">서울시 강남구 테헤란로 123-45</textarea>
       <div class="fl" style="margin-top:5px">№ заказа</div>
       <input class="fi" id="pv-ord" value="BS-123456" oninput="renderOl()">
+      <div class="fl" style="margin-top:5px">Товары</div>
+      <textarea class="fi" id="pv-items" rows="2" style="resize:none" oninput="renderOl()">Стикеры 3 шт, Значок Слова</textarea>
+      <div class="fl" style="margin-top:5px">Email</div>
+      <input class="fi" id="pv-email" value="" oninput="renderOl()">
+      <div class="fl" style="margin-top:5px">Страна</div>
+      <input class="fi" id="pv-country" value="" oninput="renderOl()">
     </div>
   </div>
 
@@ -142,7 +207,19 @@ input[type=color]{width:34px;height:28px;border-radius:5px;border:1px solid var(
 </div>
 
 <script>
-var DPI = 3.78;
+var DPI = 3.78;            // screen px per mm (96 dpi)
+var PRINT_DPI = 300;       // print resolution
+var LINE_H = 1.4;
+var shopKey = 'bardak';    // which shop's saved template to use
+var docType = 'label';     // what is in the editor: 'label' (наклейка) or 'slip' (накладная)
+var SAFE_MM = 6;           // keep text this far from the edge (printers don't print to the edge)
+var DOC_SIZE = {label:{w:150, h:100}, slip:{w:105, h:148}};
+var DATA_LABELS = {sender:'Отправитель', name:'Имя получателя', phone:'Телефон', addr:'Адрес',
+                   order:'№ заказа', items:'Товары', email:'Email', country:'Страна',
+                   itemsList:'Список товаров', total:'Сумма', date:'Дата заказа',
+                   comment:'Комментарий покупателя', shopName:'Название магазина'};
+// localStorage key of a template; label key kept as before so saved templates survive
+function tplKey(shop, type){ return (type||docType)+'Tpl_'+shop; }
 var bgImg = null;
 var fields = [];
 var selId = null;
@@ -153,6 +230,7 @@ var ol = document.getElementById('ol');
 var cvbox = document.getElementById('cvbox');
 
 // ── SIZE ──────────────────────────────────────────────
+function applySizeAndSave(){ applySize(); autosave(); }
 function applySize(){
   var w = Math.round((parseFloat(document.getElementById('cw').value)||150) * DPI);
   var h = Math.round((parseFloat(document.getElementById('ch').value)||100) * DPI);
@@ -175,7 +253,7 @@ function loadBg(input){
   var r = new FileReader();
   r.onload = function(e){
     var img = new Image();
-    img.onload = function(){ bgImg = img; drawBg(); };
+    img.onload = function(){ bgImg = img; drawBg(); autosave(true); };
     img.src = e.target.result;
   };
   r.readAsDataURL(f);
@@ -189,34 +267,136 @@ function getData(){
     phone:  document.getElementById('pv-phone').value,
     addr:   document.getElementById('pv-addr').value,
     order:  document.getElementById('pv-ord').value,
+    items:  document.getElementById('pv-items').value,
+    email:  document.getElementById('pv-email').value,
+    country:document.getElementById('pv-country').value,
   };
 }
 
-function fieldText(f, data){
-  var v = f.key ? (data[f.key]||f.def) : f.def;
-  return (f.pre||'') + v;
+// Adds what a packing slip needs: shop name, items one per line, total, date
+function withExtras(d){
+  var o = {}; for(var k in d) o[k] = d[k];
+  var shop = o.shop || shopKey;
+  o.shopName = shop==='sealmary' ? 'SealMary' : 'Bardak Studio';
+  var list = (o.itemList && o.itemList.length) ? o.itemList :
+    String(o.items||'').split(/,\s*/).filter(Boolean).map(function(part){
+      var m = part.match(/^(.*?)\s*[x×]\s*(\d+)$/);
+      return m ? {title:m[1], qty:+m[2]} : {title:part, qty:1};
+    });
+  o.itemsList = list.map(function(i){ return '• '+i.title+'  × '+(i.qty||1); }).join('\n');
+  o.total = o.totalText || '';
+  if(!o.date) o.date = '';
+  if(!o.comment) o.comment = '';
+  return o;
+}
+// Preview data in the editor: order fields + extras (samples when no order is open)
+function previewData(){
+  var d = getData();
+  if(orderData){
+    ['itemList','totalText','date','comment','shop'].forEach(function(k){ d[k] = orderData[k]; });
+  } else {
+    d.totalText = '13 000 ₩'; d.date = new Date().toLocaleDateString('ru-RU'); d.comment = 'Можно без пакета 🙂';
+  }
+  return withExtras(d);
 }
 
+// Field box width in screen px (older templates have none: up to the right edge)
+function fieldW(f, wpx){ return f.w || Math.max(40, (wpx||cv.width) - f.x - 8); }
+
+// ── BARCODE ───────────────────────────────────────────
+// Code 128 of the order number, drawn into a canvas (null if the library is missing)
+function barcodeCanvas(value, showText){
+  if(!value || typeof JsBarcode === 'undefined') return null;
+  var c = document.createElement('canvas');
+  try{
+    JsBarcode(c, String(value), {format:'CODE128', width:3, height:90, margin:0,
+                                 displayValue: showText!==false, fontSize:26, textMargin:4,
+                                 font:'Arial', background:'#ffffff'});
+  }catch(e){ return null; }
+  return c;
+}
+function barcodeSVG(value){
+  if(!value || typeof JsBarcode === 'undefined') return '';
+  var svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  try{ JsBarcode(svg, String(value), {format:'CODE128', width:2, height:40, margin:0, fontSize:12, font:'Arial'}); }
+  catch(e){ return ''; }
+  return svg.outerHTML;
+}
+
+function fieldText(f, data){
+  if(!f.key) return (f.pre||'') + (f.def||'');
+  var v = data[f.key];
+  if(v == null) v = f.def || '';
+  // empty order value (e.g. Etsy order without phone): print nothing, not a sample
+  return v ? (f.pre||'') + v : '';
+}
+
+function mkFields(list, w){
+  var id = 0;
+  list.forEach(function(f){
+    f.id = ++id; f.fn = f.fn || 'Nunito'; f.al = f.al || 'left'; f.pre = f.pre || '';
+    f.col = f.col || '#1a1a1a'; f.wt = f.wt || '400';
+  });
+  return list;
+}
+function defaultFields(w, h){
+  var m = Math.round(SAFE_MM*DPI), rx = Math.round(w*0.42), ry = Math.round(h*0.40), rw = w - rx - m;
+  return mkFields([
+    {key:'sender', label:'Отправитель',        def:'KROPOT EKATERINA', pre:'[보내는 사람]\n', x:m,         y:m,     w:Math.round(w*0.5), sz:10, col:'#555555'},
+    {key:'order',  label:'№ заказа',           def:'BS-000000',        x:w-m-110,  y:m,     w:110, sz:8,  col:'#aaaaaa', al:'right'},
+    {key:null,     label:'Метка — получатель', def:'[받는 사람]',       x:rx, y:ry,    w:rw, sz:9,  col:'#888888'},
+    {key:'name',   label:'Имя получателя',     def:'Иванова Мария',    x:rx, y:ry+18, w:rw, sz:14, col:'#111111', wt:'700'},
+    {key:'phone',  label:'Телефон',            def:'010-0000-0000',    x:rx, y:ry+38, w:rw, sz:11, col:'#333333'},
+    {key:'addr',   label:'Адрес',              def:'서울시 강남구...',  x:rx, y:ry+56, w:rw, sz:10, col:'#444444'}
+  ], w);
+}
+// Packing slip A6 — same look as the built-in one, but every part can be moved or restyled
+function defaultSlipFields(w, h){
+  var m = Math.round(8*DPI), cw = w - 2*m, half = 140;
+  return mkFields([
+    {key:'shopName', label:'Название магазина', def:'', x:m, y:m, w:cw-half, sz:22, wt:'700'},
+    {key:null, label:'Подзаголовок', def:'Накладная · Packing slip · 납품서', x:m, y:m+30, w:cw, sz:10, col:'#777777'},
+    {key:'order', label:'№ заказа', def:'', pre:'№ ', x:w-m-half, y:m, w:half, sz:14, wt:'700', al:'right'},
+    {key:'date', label:'Дата заказа', def:'', x:w-m-half, y:m+20, w:half, sz:10, col:'#777777', al:'right'},
+    {key:null, label:'Метка — получатель', def:'Получатель / Ship to', x:m, y:m+62, w:cw, sz:10, col:'#777777'},
+    {key:'name', label:'Имя получателя', def:'', x:m, y:m+78, w:cw, sz:15, wt:'700'},
+    {key:'addr', label:'Адрес', def:'', x:m, y:m+100, w:cw, sz:12},
+    {key:'phone', label:'Телефон', def:'', x:m, y:m+152, w:cw, sz:12},
+    {key:'itemsList', label:'Список товаров', def:'', x:m, y:m+185, w:cw, sz:12},
+    {key:'total', label:'Сумма', def:'', pre:'Итого: ', x:m, y:m+325, w:cw, sz:15, wt:'700', al:'right'},
+    {key:'comment', label:'Комментарий покупателя', def:'', pre:'Комментарий: ', x:m, y:m+355, w:cw, sz:11, col:'#555555'},
+    {key:null, label:'Спасибо', def:'Спасибо за заказ! 💛\nThank you! · 감사합니다!', x:m, y:h-m-40, w:170, sz:12},
+    {type:'barcode', key:'order', label:'Штрихкод № заказа', def:'', x:w-m-150, y:h-m-58, w:150, h:58, sz:10, col:'#000000'}
+  ], w);
+}
+function defaultsFor(type, w, h){ return type==='slip' ? defaultSlipFields(w, h) : defaultFields(w, h); }
+
 function initFields(){
-  var w = cv.width, h = cv.height;
-  // Sender — top left
-  fields.push({id:++uid, key:'sender', label:'Отправитель',   def:'KROPOT EKATERINA', pre:'[보내는 사람]\n', x:12, y:12, sz:10, col:'#555555', wt:'400', fn:'Nunito', al:'left'});
-  // Order num — top right
-  fields.push({id:++uid, key:'order',  label:'№ заказа',      def:'BS-000000',         pre:'',               x:w-90, y:12, sz:8,  col:'#aaaaaa', wt:'400', fn:'Nunito', al:'left'});
-  // Recipient label
-  var rx=Math.round(w*0.42), ry=Math.round(h*0.40);
-  fields.push({id:++uid, key:null,     label:'Метка — получатель', def:'[받는 사람]',   pre:'',               x:rx, y:ry,    sz:9,  col:'#888888', wt:'400', fn:'Nunito', al:'left'});
-  fields.push({id:++uid, key:'name',   label:'Имя получателя', def:'Иванова Мария',    pre:'',               x:rx, y:ry+18, sz:14, col:'#111111', wt:'700', fn:'Nunito', al:'left'});
-  fields.push({id:++uid, key:'phone',  label:'Телефон',         def:'010-0000-0000',    pre:'',               x:rx, y:ry+38, sz:11, col:'#333333', wt:'400', fn:'Nunito', al:'left'});
-  fields.push({id:++uid, key:'addr',   label:'Адрес',           def:'서울시 강남구...', pre:'',               x:rx, y:ry+56, sz:10, col:'#444444', wt:'400', fn:'Nunito', al:'left'});
+  fields = defaultsFor(docType, cv.width, cv.height);
+  uid = fields.length;
   renderList(); renderOl();
+}
+
+function addDataField(selEl){
+  var key = selEl.value; selEl.value = '';
+  if(!key) return;
+  if(key==='barcode'){
+    fields.push({id:++uid, type:'barcode', key:'order', label:'Штрихкод № заказа', def:'', pre:'',
+                 x:12, y:Math.round(cv.height*0.72), w:Math.round(40*DPI), h:Math.round(14*DPI),
+                 sz:10, col:'#000000', wt:'400', fn:'Nunito', al:'left'});
+    sel(uid); renderList(); renderOl(); autosave();
+    return;
+  }
+  fields.push({id:++uid, key:key, label:DATA_LABELS[key], def:'', pre:'', x:20, y:Math.round(cv.height*0.75), w:Math.round(cv.width*0.5),
+               sz:10, col:'#333333', wt:'400', fn:'Nunito', al:'left'});
+  sel(uid); renderList(); renderOl(); autosave();
 }
 
 function addCustom(){
   var lbl = prompt('Название поля:'); if(!lbl) return;
   var val = prompt('Текст:', '') || '';
-  fields.push({id:++uid, key:null, label:lbl, def:val, pre:'', x:20, y:20, sz:11, col:'#1a1a1a', wt:'400', fn:'Nunito', al:'left'});
-  renderList(); renderOl();
+  fields.push({id:++uid, key:null, label:lbl, def:val, pre:'', x:20, y:20, w:Math.round(cv.width*0.5), sz:11, col:'#1a1a1a', wt:'400', fn:'Nunito', al:'left'});
+  renderList(); renderOl(); autosave();
 }
 
 // ── SELECTION ─────────────────────────────────────────
@@ -233,8 +413,13 @@ function sel(id, skipRender){
   if(col && col.length === 4) col = '#'+col[1]+col[1]+col[2]+col[2]+col[3]+col[3];
   document.getElementById('p-col').value = col;
   document.getElementById('p-wt').value  = f.wt;
+  ensureFontOption(f.fn);
   document.getElementById('p-fn').value  = f.fn;
+  updateFontDel();
   document.getElementById('p-pre').value = f.pre||'';
+  document.getElementById('p-w').value   = Math.round(fieldW(f)/DPI);
+  document.getElementById('p-h-row').style.display = f.type==='barcode' ? '' : 'none';
+  if(f.type==='barcode') document.getElementById('p-h').value = Math.round((f.h||50)/DPI);
   ['left','center','right'].forEach(function(a){
     document.getElementById('al-'+a).classList.toggle('on', f.al===a);
   });
@@ -253,8 +438,13 @@ function upd(){
   f.col = document.getElementById('p-col').value;
   f.wt  = document.getElementById('p-wt').value;
   f.fn  = document.getElementById('p-fn').value;
+  updateFontDel();
   f.pre = document.getElementById('p-pre').value;
-  renderOl();
+  var wmm = parseFloat(document.getElementById('p-w').value);
+  if(wmm > 0) f.w = Math.round(wmm*DPI);
+  var hmm = parseFloat(document.getElementById('p-h').value);
+  if(f.type==='barcode' && hmm > 0) f.h = Math.round(hmm*DPI);
+  renderOl(); autosave();
 }
 
 function setAlign(a){
@@ -263,7 +453,7 @@ function setAlign(a){
   ['left','center','right'].forEach(function(aa){
     document.getElementById('al-'+aa).classList.toggle('on', aa===a);
   });
-  renderOl();
+  renderOl(); autosave();
 }
 
 function delSel(){
@@ -271,7 +461,7 @@ function delSel(){
   fields = fields.filter(function(x){return x.id!==selId;});
   selId = null;
   document.getElementById('props').classList.add('off');
-  renderList(); renderOl();
+  renderList(); renderOl(); autosave();
 }
 
 // ── RENDER LIST ───────────────────────────────────────
@@ -290,19 +480,33 @@ function renderList(){
 // ── RENDER OVERLAY ────────────────────────────────────
 function renderOl(){
   ol.innerHTML = '';
-  var data = getData();
+  var m = Math.round(SAFE_MM*DPI), safe = document.createElement('div');
+  safe.className = 'safe'; safe.title = 'Безопасная зона: текст за пунктиром может обрезаться при печати';
+  safe.style.left = m+'px'; safe.style.top = m+'px';
+  safe.style.width = (cv.width-2*m)+'px'; safe.style.height = (cv.height-2*m)+'px';
+  ol.appendChild(safe);
+  var data = previewData();
   fields.forEach(function(f){
     var div = document.createElement('div');
     div._fid = f.id;
     div.className = 'df' + (f.id===selId?' sel':'');
     div.style.left        = f.x + 'px';
     div.style.top         = f.y + 'px';
+    div.style.width       = fieldW(f) + 'px';
     div.style.fontSize    = f.sz + 'px';
     div.style.color       = f.col;
     div.style.fontWeight  = f.wt;
-    div.style.fontFamily  = f.fn + ', sans-serif';
+    div.style.fontFamily  = fontCss(f.fn);
     div.style.textAlign   = f.al;
-    div.textContent       = fieldText(f, data);
+    if(f.type==='barcode'){
+      div.style.height = (f.h||50) + 'px';
+      div.style.padding = '0';
+      var bc = barcodeCanvas(data[f.key]||'BS-000000');
+      if(bc){ var im = document.createElement('img'); im.src = bc.toDataURL(); div.appendChild(im); }
+      else div.textContent = '▮▯▮ ' + (data[f.key]||'');
+    } else {
+      div.textContent     = fieldText(f, data);
+    }
 
     // ── DRAG — mousedown + mousemove on document ──
     div.addEventListener('mousedown', function(e){
@@ -340,6 +544,7 @@ function renderOl(){
         // Now safe to re-render since drag is done
         renderOl();
         renderList();
+        if(moved) autosave();
       }
 
       document.addEventListener('mousemove', onMove);
@@ -371,6 +576,7 @@ function renderOl(){
         document.removeEventListener('touchmove', onMove);
         document.removeEventListener('touchend',  onEnd);
         renderList();
+        autosave();
       }
 
       document.addEventListener('touchmove', onMove, {passive:false});
@@ -382,50 +588,341 @@ function renderOl(){
 }
 
 // ── PRINT ─────────────────────────────────────────────
-function doPrint(orderData){
-  var data = orderData || getData();
-  var pc  = document.createElement('canvas');
-  pc.width  = cv.width;
-  pc.height = cv.height;
+// Splits text into lines that fit maxW, like the preview (pre-wrap + break-word)
+function wrapLines(ctx, text, maxW){
+  var out = [];
+  String(text).split('\n').forEach(function(par){
+    if(par === ''){ out.push(''); return; }
+    var line = '';
+    par.split(/(\s+)/).forEach(function(tok){
+      if(tok === '') return;
+      var test = line + tok;
+      if(ctx.measureText(test).width <= maxW || line === ''){
+        line = test;
+      } else {
+        out.push(line.replace(/\s+$/,''));
+        line = tok.replace(/^\s+/,'');
+      }
+      // a single word longer than the box: break by characters
+      while(ctx.measureText(line).width > maxW && line.length > 1){
+        var cut = line.length - 1;
+        while(cut > 1 && ctx.measureText(line.slice(0,cut)).width > maxW) cut--;
+        out.push(line.slice(0,cut)); line = line.slice(cut);
+      }
+    });
+    out.push(line);
+  });
+  return out;
+}
+
+// tpl: {fields, cw, ch (mm), bgImg}; default = what is in the editor now
+function currentTplObj(){
+  return {fields: fields, cw: parseFloat(document.getElementById('cw').value)||150,
+          ch: parseFloat(document.getElementById('ch').value)||100, bgImg: bgImg};
+}
+function renderLabel(data, scale, tpl){
+  tpl = tpl || currentTplObj();
+  var wpx = Math.round(tpl.cw*DPI), hpx = Math.round(tpl.ch*DPI);
+  var pc = document.createElement('canvas');
+  pc.width  = Math.round(wpx * scale);
+  pc.height = Math.round(hpx * scale);
   var ctx = pc.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0,0,pc.width,pc.height);
-  if(bgImg) ctx.drawImage(bgImg,0,0,pc.width,pc.height);
-
-  fields.forEach(function(f){
+  if(tpl.bgImg) ctx.drawImage(tpl.bgImg,0,0,pc.width,pc.height);
+  ctx.scale(scale, scale);
+  tpl.fields.forEach(function(f){
+    if(f.type==='barcode'){
+      var bc = barcodeCanvas(data[f.key]);
+      if(bc){
+        ctx.save(); ctx.imageSmoothingEnabled = false;
+        // keep proportions inside the box
+        var bw = fieldW(f, wpx), bh = f.h||50, k = Math.min(bw/bc.width, bh/bc.height);
+        ctx.drawImage(bc, f.x, f.y, bc.width*k, bc.height*k);
+        ctx.restore();
+      }
+      return;
+    }
+    var txt = fieldText(f, data);
+    if(!txt) return;
     ctx.save();
-    ctx.font      = f.wt+' '+f.sz+'px '+f.fn+',sans-serif';
+    ctx.font = f.wt+' '+f.sz+'px '+fontCss(f.fn);
     ctx.fillStyle = f.col;
-    var txt   = fieldText(f, data);
-    var lines = txt.split('\n');
-    var ax    = f.al==='right'  ? f.x+200 :
-                f.al==='center' ? f.x+100 : f.x;
-    ctx.textAlign = f.al;
-    lines.forEach(function(line, i){
-      ctx.fillText(line, ax, f.y + f.sz + i * (f.sz * 1.4));
+    ctx.textBaseline = 'top';
+    var boxW  = fieldW(f, wpx) - 4;                // minus preview padding
+    var lineH = f.sz * LINE_H;
+    var ax = f.x + 2 + (f.al==='right' ? boxW : f.al==='center' ? boxW/2 : 0);
+    ctx.textAlign = f.al || 'left';
+    wrapLines(ctx, txt, boxW).forEach(function(line, i){
+      ctx.fillText(line, ax, f.y + 1 + i*lineH + (lineH - f.sz)/2);
     });
     ctx.restore();
   });
+  return pc;
+}
 
-  var url = pc.toDataURL('image/png');
+function esc(v){
+  return String(v==null?'':v).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+// pages: [{name, w, h (mm), html}] -> one print window, each page its own size
+function printPages(pages){
+  var sizes = {}, css = '';
+  pages.forEach(function(pg){ sizes[pg.name] = pg.w+'mm '+pg.h+'mm'; });
+  Object.keys(sizes).forEach(function(n){
+    css += '@page '+n+'{size:'+sizes[n]+';margin:0}.pg-'+n+'{page:'+n+'}';
+  });
+  var first = pages[0];
+  var body = pages.map(function(pg, i){
+    return '<div class="pg pg-'+pg.name+'" style="width:'+pg.w+'mm;height:'+pg.h+'mm'+
+           (i<pages.length-1?';break-after:page':'')+'">'+pg.html+'</div>';
+  }).join('');
   var win = window.open('','_blank');
-  win.document.write('<!DOCTYPE html><html><head><title>Наклейка</title>'+
-    '<style>@page{margin:0}body{margin:0}img{width:100%;display:block}</style></head><body>'+
-    '<img src="'+url+'">'+
-    '<scr'+'ipt>window.onload=function(){window.print();}<\/scr'+'ipt>'+
+  if(!win){ alert('Браузер заблокировал окно печати — разрешите всплывающие окна для этого сайта'); return; }
+  win.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Печать</title><style>'+
+    '@page{size:'+first.w+'mm '+first.h+'mm;margin:0}'+css+
+    'html,body{margin:0;padding:0}.pg{overflow:hidden;position:relative}.pg>img{width:100%;height:100%;display:block}'+
+    SLIP_CSS+'</style></head><body>'+body+
+    '<scr'+'ipt>window.onload=function(){setTimeout(function(){window.print();},200);}<\/scr'+'ipt>'+
     '</body></html>');
   win.document.close();
 }
 
-window.printLabelForOrder = function(order){
-  doPrint({
-    sender: document.getElementById('pv-sender').value,
-    name:  order.name||'',
-    phone: order.phone||'',
-    addr:  order.address||'',
-    order: order.orderNum||''
+function canvasPage(name, data, tpl){
+  return {name:name, w:tpl.cw, h:tpl.ch,
+          html:'<img src="'+renderLabel(withExtras(data), PRINT_DPI/96, tpl).toDataURL('image/png')+'">'};
+}
+function labelPage(data, tpl){
+  return canvasPage('label_'+(data.shop||shopKey), data, tpl || currentTplObj());
+}
+
+// ── PACKING SLIP (A6) ─────────────────────────────────
+var SLIP_W = 105, SLIP_H = 148;
+var SLIP_CSS =
+  '.slip{box-sizing:border-box;width:100%;height:100%;padding:8mm 8mm 6mm;font-family:Nunito,Arial,sans-serif;color:#1a1a1a;font-size:9.5pt;display:flex;flex-direction:column}'+
+  '.slip h1{font-size:13pt;margin:0 0 1mm}.slip .muted{color:#777;font-size:8pt}'+
+  '.slip .hd{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1.5px solid #1a1a1a;padding-bottom:2mm;margin-bottom:3mm}'+
+  '.slip .to{margin-bottom:3mm;white-space:pre-wrap}'+
+  '.slip table{width:100%;border-collapse:collapse;margin-bottom:2mm}'+
+  '.slip td{padding:1.2mm 0;border-bottom:1px dotted #bbb;vertical-align:top}.slip td.q{text-align:right;width:12mm;font-weight:700}'+
+  '.slip .tot{text-align:right;font-weight:700;font-size:11pt;margin-bottom:2mm}'+
+  '.slip .cm{background:#f4f4f1;border-radius:2mm;padding:2mm;font-size:8.5pt;white-space:pre-wrap;margin-bottom:2mm}'+
+  '.slip .ft{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:3mm}'+
+  '.slip .ty{font-size:9pt;line-height:1.5}.slip .bc svg{display:block;max-width:45mm;height:auto}';
+
+function slipHTML(d){
+  var shopName = d.shop==='sealmary' ? 'SealMary 🦭' : 'Bardak Studio';
+  var items = (d.itemList && d.itemList.length) ? d.itemList :
+              String(d.items||'').split(/,\s*/).filter(Boolean).map(function(t){return {title:t, qty:1};});
+  var count = items.reduce(function(a,i){return a+(i.qty||1);},0);
+  return '<div class="slip">'+
+    '<div class="hd"><div><h1>'+esc(shopName)+'</h1><div class="muted">Накладная · Packing slip · 납품서</div></div>'+
+      '<div style="text-align:right"><b>№ '+esc(d.order)+'</b><div class="muted">'+esc(d.date||'')+'</div></div></div>'+
+    '<div class="muted">Получатель / Ship to</div>'+
+    '<div class="to"><b>'+esc(d.name)+'</b>'+(d.addr?'\n'+esc(d.addr):'')+(d.country?'\n'+esc(d.country):'')+(d.phone?'\n'+esc(d.phone):'')+'</div>'+
+    '<table>'+items.map(function(i){
+      return '<tr><td>'+esc(i.title)+'</td><td class="q">× '+(i.qty||1)+'</td></tr>';
+    }).join('')+'</table>'+
+    '<div class="tot">'+(count?'<span class="muted" style="font-weight:400">'+count+' шт · </span>':'')+esc(d.totalText||'')+'</div>'+
+    (d.comment?'<div class="cm"><span class="muted">Комментарий покупателя:</span>\n'+esc(d.comment)+'</div>':'')+
+    '<div class="ft"><div class="ty">Спасибо за заказ! 💛<br>Thank you! · 감사합니다!</div>'+
+      '<div class="bc">'+barcodeSVG(d.order)+'</div></div>'+
+  '</div>';
+}
+// tpl = own slip design (from the editor) or null for the built-in one
+function slipPage(d, tpl){
+  if(tpl) return canvasPage('slipc_'+(d.shop||shopKey), d, tpl);
+  return {name:'slip', w:SLIP_W, h:SLIP_H, html:slipHTML(d)};
+}
+
+function fontsReady(){
+  var base = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
+  return Promise.all([base, (typeof fontsLoading!=='undefined' ? fontsLoading : null)]);
+}
+
+function doPrint(){
+  var data = currentData();
+  fontsReady().then(function(){
+    printPages([docType==='slip' ? slipPage(data, currentTplObj()) : labelPage(data)]);
   });
-};
+}
+
+// Preview fields + extra order info (items list, total...) of the order being edited
+function currentData(){
+  var d = getData();
+  if(orderData){
+    ['itemList','totalText','date','comment','shop'].forEach(function(k){ d[k] = orderData[k]; });
+  }
+  if(!d.shop) d.shop = shopKey;
+  return d;
+}
+
+// ── LABEL ⇄ SLIP ──────────────────────────────────────
+function loadEditorTpl(){
+  var saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(tplKey(shopKey))||'null'); }catch(e){}
+  fields = []; bgImg = null; uid = 0; selId = null;
+  if(saved && saved.fields && saved.fields.length){
+    applyTPL(saved);
+  } else {
+    document.getElementById('cw').value = DOC_SIZE[docType].w;
+    document.getElementById('ch').value = DOC_SIZE[docType].h;
+    applySize(); initFields();
+    document.getElementById('props').classList.add('off');
+  }
+  updateDocUI(!!saved);
+}
+function updateDocUI(custom){
+  document.getElementById('doc-label').classList.toggle('on', docType==='label');
+  document.getElementById('doc-slip').classList.toggle('on', docType==='slip');
+  var bar = document.getElementById('slipbar');
+  bar.classList.toggle('on', docType==='slip');
+  if(custom === undefined) custom = hasSaved(shopKey, 'slip');
+  document.getElementById('slip-mode-lbl').innerHTML = custom ?
+    '🎨 <b>Своя накладная</b> — печатается этот дизайн. «↺ Сброс» вернёт стандартную.' :
+    '📄 Сейчас печатается <b>стандартная накладная</b>. Измените что-нибудь здесь (поле, фон, шрифт) — и будет печататься ваш дизайн. '+
+    'Поля стоят на месте и не сдвигаются от длины текста — оставляйте место под длинный список товаров.';
+  document.getElementById('autosave-lbl').textContent = '';
+}
+function switchDoc(type){
+  if(type === docType) return;
+  clearTimeout(_saveT);
+  docType = type;
+  loadEditorTpl();
+}
+
+// ── BATCH ─────────────────────────────────────────────
+var batch = null;
+
+// Template of a shop for 'label' or 'slip'.
+// The one open in the editor wins; otherwise the saved one.
+// For a slip with no saved design returns null = use the built-in packing slip.
+function hasSaved(shop, type){
+  try{ var t = JSON.parse(localStorage.getItem(tplKey(shop,type))||'null'); return !!(t && t.fields && t.fields.length); }
+  catch(e){ return false; }
+}
+function loadShopTpl(shop, type){
+  type = type || 'label';
+  if(shop === shopKey && type === docType){
+    if(type==='label' || hasSaved(shop,'slip')) return Promise.resolve(currentTplObj());
+    return Promise.resolve(null);
+  }
+  var t = null;
+  try{ t = JSON.parse(localStorage.getItem(tplKey(shop,type))||'null'); }catch(e){}
+  if(!t || !t.fields || !t.fields.length){
+    if(type==='slip') return Promise.resolve(null);
+    var sz = DOC_SIZE.label;
+    t = {cw:sz.w, ch:sz.h, fields:defaultFields(Math.round(sz.w*DPI), Math.round(sz.h*DPI))};
+  }
+  var tpl = {fields:t.fields, cw:parseFloat(t.cw)||DOC_SIZE[type].w, ch:parseFloat(t.ch)||DOC_SIZE[type].h, bgImg:null};
+  if(!t.bg) return Promise.resolve(tpl);
+  return new Promise(function(res){
+    var img = new Image();
+    img.onload = function(){ tpl.bgImg = img; res(tpl); };
+    img.onerror = function(){ res(tpl); };
+    img.src = t.bg;
+  });
+}
+
+function toDesignerData(o){
+  return {sender:o.sender, name:o.name, phone:o.phone, addr:o.address, order:o.order, items:o.items,
+          email:o.email, country:o.country, shop:o.shop, itemList:o.itemList, totalText:o.totalText,
+          date:o.date, comment:o.comment};
+}
+
+function printBatch(mode){
+  if(!batch || !batch.length) return;
+  var shops = {};
+  batch.forEach(function(o){ shops[o.shop||'bardak'] = 1; });
+  var names = Object.keys(shops);
+  fontsReady().then(function(){
+    return Promise.all(names.map(function(n){ return loadShopTpl(n,'label'); }).concat(
+                       names.map(function(n){ return loadShopTpl(n,'slip'); })));
+  }).then(function(tpls){
+    var lbl = {}, slp = {};
+    names.forEach(function(n,i){ lbl[n] = tpls[i]; slp[n] = tpls[names.length+i]; });
+    var pages = [];
+    batch.forEach(function(o){
+      var d = toDesignerData(o), sh = o.shop||'bardak';
+      if(mode!=='slips') pages.push(labelPage(d, lbl[sh]));
+      if(mode!=='labels') pages.push(slipPage(d, slp[sh]));
+    });
+    printPages(pages);
+  });
+}
+
+function fillPreview(d){
+  var setv = function(id, v){ document.getElementById(id).value = v || ''; };
+  setv('pv-sender', d.sender); setv('pv-name', d.name); setv('pv-phone', d.phone);
+  setv('pv-addr', d.address); setv('pv-ord', d.order); setv('pv-items', d.items);
+  setv('pv-email', d.email); setv('pv-country', d.country);
+  renderOl();
+}
+function pickBatchOrder(i){
+  var o = batch[parseInt(i,10)]; if(!o) return;
+  orderData = o; fillPreview(o);
+}
+
+
+// ── AUTOSAVE (per shop, in this browser) ──────────────
+function bgToData(){
+  if(!bgImg) return null;
+  var maxW = 1800, k = Math.min(1, maxW/bgImg.width);
+  var t = document.createElement('canvas');
+  t.width = Math.round(bgImg.width*k); t.height = Math.round(bgImg.height*k);
+  t.getContext('2d').drawImage(bgImg,0,0,t.width,t.height);
+  return t.toDataURL('image/jpeg', 0.9);
+}
+function currentTPL(withBg){
+  return {fields: fields, cw: document.getElementById('cw').value,
+          ch: document.getElementById('ch').value, bg: withBg ? bgToData() : undefined};
+}
+var _saveT;
+function autosave(withBg){
+  clearTimeout(_saveT);
+  _saveT = setTimeout(function(){
+    var key = tplKey(shopKey);
+    var old = {};
+    try{ old = JSON.parse(localStorage.getItem(key)||'{}'); }catch(e){}
+    var tpl = currentTPL(withBg);
+    if(!withBg) tpl.bg = old.bg || null;
+    try{
+      localStorage.setItem(key, JSON.stringify(tpl));
+      document.getElementById('autosave-lbl').textContent = '✓ сохранено';
+      if(docType==='slip'){ updateDocUI(true); document.getElementById('autosave-lbl').textContent = '✓ сохранено'; }
+    }catch(e){
+      tpl.bg = null; localStorage.setItem(key, JSON.stringify(tpl));
+      document.getElementById('autosave-lbl').textContent = '⚠ фон слишком большой, сохранён без фона';
+    }
+  }, 300);
+}
+function applyTPL(t){
+  fields = t.fields || [];
+  uid = fields.reduce(function(m,f){return Math.max(m,f.id||0);},0);
+  document.getElementById('cw').value = t.cw||150;
+  document.getElementById('ch').value = t.ch||100;
+  bgImg = null;
+  applySize();
+  if(t.bg){
+    var img=new Image();
+    img.onload=function(){bgImg=img;drawBg();};
+    img.src=t.bg;
+  }
+  selId = null;
+  document.getElementById('props').classList.add('off');
+  renderList(); renderOl();
+}
+function resetTPL(){
+  var msg = docType==='slip' ? 'Вернуть стандартную накладную? Ваш дизайн накладной удалится.' :
+                               'Вернуть раскладку по умолчанию? Фон и положение полей сбросятся.';
+  if(!confirm(msg)) return;
+  clearTimeout(_saveT);
+  localStorage.removeItem(tplKey(shopKey));
+  loadEditorTpl();
+  if(docType==='label') autosave();
+}
 
 // ── SAVE / LOAD TEMPLATE ──────────────────────────────
 function saveTPL(){
@@ -444,7 +941,7 @@ function saveTPL(){
   };
   var a = document.createElement('a');
   a.href = 'data:application/json,' + encodeURIComponent(JSON.stringify(tpl));
-  a.download = 'label-template.json';
+  a.download = (docType==='slip'?'slip':'label')+'-template.json';
   a.click();
 }
 
@@ -452,44 +949,143 @@ function loadTPL(input){
   var r = new FileReader();
   r.onload = function(e){
     try{
-      var t = JSON.parse(e.target.result);
-      fields = t.fields || [];
-      uid = fields.reduce(function(m,f){return Math.max(m,f.id||0);},0);
-      document.getElementById('cw').value = t.cw||150;
-      document.getElementById('ch').value = t.ch||100;
-      applySize();
-      if(t.bg){
-        var img=new Image();
-        img.onload=function(){bgImg=img;drawBg();};
-        img.src=t.bg;
-      }
-      selId = null;
-      document.getElementById('props').classList.add('off');
-      renderList(); renderOl();
+      applyTPL(JSON.parse(e.target.result));
+      autosave(true);
     }catch(err){ alert('Ошибка загрузки шаблона'); }
   };
   r.readAsText(input.files[0]);
 }
 
-// ── INIT ─────────────────────────────────────────────
-applySize();
-initFields();
 
-// Load order data if opened from panel
-(function(){
-  try{
-    var raw = sessionStorage.getItem('labelOrderData');
-    if(!raw) return;
-    var d = JSON.parse(raw);
-    if(d.sender) document.getElementById('pv-sender').value = d.sender;
-    if(d.name)   document.getElementById('pv-name').value   = d.name;
-    if(d.phone)  document.getElementById('pv-phone').value  = d.phone;
-    if(d.address)document.getElementById('pv-addr').value   = d.address;
-    if(d.order)  document.getElementById('pv-ord').value    = d.order;
-    sessionStorage.removeItem('labelOrderData');
+// ── MY FONTS ──────────────────────────────────────────
+// Uploaded font files live in this browser (IndexedDB) and are loaded on start.
+var BASE_FONTS = ['Nunito','Arial','Georgia','Courier New','Unbounded'];
+var customFonts = [];
+
+function fontCss(name){ return '"' + String(name||'Nunito').replace(/"/g,'') + '", sans-serif'; }
+
+function fontDB(){
+  return new Promise(function(res, rej){
+    if(!window.indexedDB) return rej(new Error('Браузер не поддерживает хранилище шрифтов'));
+    var r = indexedDB.open('bardak-label', 1);
+    r.onupgradeneeded = function(){ r.result.createObjectStore('fonts', {keyPath:'name'}); };
+    r.onsuccess = function(){ res(r.result); };
+    r.onerror = function(){ rej(r.error); };
+  });
+}
+function fontStore(mode, fn){
+  return fontDB().then(function(db){
+    return new Promise(function(res, rej){
+      var tx = db.transaction('fonts', mode), st = tx.objectStore('fonts'), out = fn(st);
+      tx.oncomplete = function(){ res(out && out.result); };
+      tx.onerror = function(){ rej(tx.error); };
+    });
+  });
+}
+function registerFont(name, buf){
+  var face = new FontFace(name, buf);
+  return face.load().then(function(f){ document.fonts.add(f); return f; });
+}
+function loadCustomFonts(){
+  return fontStore('readonly', function(st){ return st.getAll(); }).then(function(list){
+    list = list || [];
+    return Promise.all(list.map(function(x){
+      return registerFont(x.name, x.data).then(function(){ return x.name; }, function(){ return null; });
+    }));
+  }).then(function(names){
+    customFonts = names.filter(Boolean);
+  }).catch(function(){ customFonts = []; });
+}
+function refreshFontSelect(){
+  var sel = document.getElementById('p-fn'), cur = sel.value;
+  sel.innerHTML =
+    BASE_FONTS.map(function(n){ return '<option value="'+esc(n)+'">'+esc(n)+'</option>'; }).join('') +
+    (customFonts.length ? '<optgroup label="Мои шрифты">' + customFonts.map(function(n){
+      return '<option value="'+esc(n)+'" style="font-family:'+esc(fontCss(n))+'">★ '+esc(n)+'</option>';
+    }).join('') + '</optgroup>' : '');
+  if(cur) ensureFontOption(cur), sel.value = cur;
+}
+// a template may use a font that is not on this device
+function ensureFontOption(name){
+  var sel = document.getElementById('p-fn');
+  if(!name || [].some.call(sel.options, function(o){ return o.value===name; })) return;
+  var o = document.createElement('option');
+  o.value = name; o.textContent = '⚠ '+name+' (нет на этом устройстве)';
+  sel.appendChild(o);
+}
+function updateFontDel(){
+  var v = document.getElementById('p-fn').value;
+  document.getElementById('font-del').style.display = customFonts.indexOf(v) >= 0 ? '' : 'none';
+}
+function addFont(input){
+  var file = input.files[0]; input.value = '';
+  if(!file) return;
+  if(file.size > 8*1024*1024){ alert('Файл шрифта больше 8 МБ — слишком большой'); return; }
+  var suggested = file.name.replace(/\.(ttf|otf|woff2?)$/i,'').replace(/[-_]+/g,' ').trim();
+  var name = (prompt('Как назвать шрифт?', suggested) || '').replace(/["<>]/g,'').trim();
+  if(!name) return;
+  if(BASE_FONTS.indexOf(name) >= 0){ alert('Такое имя уже занято встроенным шрифтом'); return; }
+  file.arrayBuffer().then(function(buf){
+    return registerFont(name, buf).then(function(){
+      return fontStore('readwrite', function(st){ return st.put({name:name, data:buf, file:file.name}); });
+    });
+  }).then(function(){
+    if(customFonts.indexOf(name) < 0) customFonts.push(name);
+    refreshFontSelect();
+    var f = fields.find(function(x){ return x.id===selId; });
+    if(f && f.type!=='barcode'){ document.getElementById('p-fn').value = name; upd(); }
     renderOl();
-  }catch(e){}
-})();
+    alert('Шрифт «'+name+'» добавлен' + (f ? ' и применён к выбранному полю' : ' — выберите поле и найдите его в списке шрифтов'));
+  }).catch(function(e){
+    alert('Не получилось прочитать шрифт. Подходят файлы .ttf, .otf, .woff, .woff2\n'+(e&&e.message||''));
+  });
+}
+function deleteFont(){
+  var name = document.getElementById('p-fn').value;
+  if(customFonts.indexOf(name) < 0) return;
+  if(!confirm('Удалить шрифт «'+name+'» из этого браузера? Поля с ним будут печататься запасным шрифтом.')) return;
+  fontStore('readwrite', function(st){ return st.delete(name); }).then(function(){
+    customFonts = customFonts.filter(function(n){ return n!==name; });
+    document.fonts.forEach(function(ff){ if(ff.family.replace(/"/g,'')===name) document.fonts.delete(ff); });
+    refreshFontSelect(); updateFontDel(); renderOl();
+  });
+}
+
+// ── INIT ─────────────────────────────────────────────
+// Order data from the panel (kept in sessionStorage so a page reload keeps it)
+var orderData = null;
+if(/[?&]batch=1/.test(location.search)){
+  try{ batch = JSON.parse(sessionStorage.getItem('labelBatch')||'null'); }catch(e){}
+}
+if(batch && batch.length){
+  orderData = batch[0];
+} else {
+  batch = null;
+  try{ orderData = JSON.parse(sessionStorage.getItem('labelOrderData')||'null'); }catch(e){}
+}
+if(orderData && orderData.shop) shopKey = orderData.shop;
+
+applySize();
+loadEditorTpl();
+
+if(orderData){
+  fillPreview(orderData);
+  if(orderData.shop==='sealmary'){
+    document.querySelector('.logo').innerHTML = 'SealMary <span>🦭</span>';
+  }
+}
+if(batch){
+  document.getElementById('batchbar').classList.add('on');
+  var shopsIn = {}; batch.forEach(function(o){ shopsIn[o.shop]=1; });
+  document.getElementById('batch-title').textContent = '📦 Готовы к отправке: '+batch.length+
+    (Object.keys(shopsIn).length>1 ? ' (у каждого магазина свой шаблон)' : '');
+  document.getElementById('batch-pick').innerHTML = batch.map(function(o,i){
+    return '<option value="'+i+'">'+esc((o.order||'')+' — '+(o.name||''))+'</option>';
+  }).join('');
+}
+
+refreshFontSelect();
+var fontsLoading = loadCustomFonts().then(function(){ refreshFontSelect(); renderOl(); });
 </script>
 </body>
 </html>

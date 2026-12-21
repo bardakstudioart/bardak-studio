@@ -1,0 +1,23 @@
+{
+  "rules": {
+    ".read": "auth != null && (auth.token.email === 'bardakstudio.art@gmail.com' || auth.token.email === 'feasillhin@gmail.com')",
+    ".write": "auth != null && (auth.token.email === 'bardakstudio.art@gmail.com' || auth.token.email === 'feasillhin@gmail.com')",
+
+    "products": {
+      ".read": true,
+      ".indexOn": ["owner"]
+    },
+
+    "orders": {
+      ".indexOn": ["orderNum", "ts", "shop"],
+      "$orderId": {
+        ".write": "(!data.exists() && newData.child('status').val() === 'new' && newData.child('paymentStatus').val() === 'pending' && (newData.child('shop').val() === 'bardak' || newData.child('shop').val() === 'sealmary')) || (data.exists() && newData.exists() && data.child('paymentStatus').val() === 'pending' && newData.child('paymentStatus').val() === 'awaiting_confirmation' && newData.child('status').val() === 'processing' && newData.child('total').val() === data.child('total').val() && newData.child('product').val() === data.child('product').val())"
+      }
+    },
+
+    "etsy_private": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

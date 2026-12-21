@@ -13,2036 +13,11 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Bardak Studio × SealMary</title>
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;700&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js">
-// ===== PUBLISH MODULE =====
-var selectedEventForPublish = null;
-var selectedPhotos = []; // [{url, name, id}]
-var uploadedPhotos = {}; // eventId -> [{url, name, id, used}]
-var posts = [];
-var settings = {tgToken:'8822476479:AAHb4B2Mu65cvWbaX_uDHuV4SsJMYNqhXrE', tgChannel:'-1003347726742', autoPublish:false, defaultLang:'ru'};
-var currentLang = 'ru';
-
-// Load settings from Firebase
-function loadSettings(){
-  db.ref('settings').once('value',function(snap){
-    if(snap.val()) Object.assign(settings, snap.val());
-    applySettings();
-  });
-}
-function applySettings(){
-  var tf=document.getElementById('s-tg-token');
-  var cf=document.getElementById('s-tg-channel');
-  var lf=document.getElementById('s-default-lang');
-  var bu=document.getElementById('s-backend-url');
-  var igf=document.getElementById('s-ig-token');
-  var igu=document.getElementById('s-ig-userid');
-  var imgf=document.getElementById('s-imgbb-key');
-  if(tf)tf.value=settings.tgToken||'';
-  if(cf)cf.value=settings.tgChannel||'';
-  if(lf)lf.value=settings.defaultLang||'ru';
-  if(bu)bu.value=BACKEND_URL;
-  if(igf&&settings.igToken)igf.value=settings.igToken;
-  if(igu&&settings.igUserId)igu.value=settings.igUserId;
-  if(imgf&&settings.imgbbKey)imgf.value=settings.imgbbKey;
-  updateToggleUI();
-}
-function saveSetting(key,inputId){
-  var val=document.getElementById(inputId).value.trim();
-  settings[key]=val;
-  db.ref('settings/'+key).set(val);
-  toast('Сохранено','ok');
-}
-function toggleAutoPublish(){
-  settings.autoPublish=!settings.autoPublish;
-  db.ref('settings/autoPublish').set(settings.autoPublish);
-  updateToggleUI();
-  toast(settings.autoPublish?'Автопубликация включена':'Черновики включены', settings.autoPublish?'ok':'warn');
-}
-function updateToggleUI(){
-  var btn=document.getElementById('toggle-auto');
-  var lbl=document.getElementById('toggle-auto-lbl');
-  if(!btn)return;
-  btn.className='toggle'+(settings.autoPublish?' on':'');
-  if(lbl)lbl.textContent=settings.autoPublish?'Вкл — автопубликация':'Выкл — черновики';
-}
-
-// Render events list in publish tab
-function renderPubEvents(){
-  var el=document.getElementById('pub-events-list');if(!el)return;
-  if(!events.length){el.innerHTML='<div class="empty">Нет ивентов — создайте их на вкладке «Ивенты»</div>';return;}
-  el.innerHTML='';
-  events.forEach(function(ev){
-    var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-    var evTotal=evSales.reduce(function(a,s){return a+s.price;},0);
-    var photos=uploadedPhotos[ev.fbKey]||[];
-    var today=new Date().toISOString().slice(0,10);
-    var isActive=ev.startDate<=today&&ev.endDate>=today;
-    var isPast=ev.endDate<today;
-    var isSel=selectedEventForPublish&&selectedEventForPublish.fbKey===ev.fbKey;
-    var status=ev.publishStatus||'draft';
-    var div=document.createElement('div');
-    div.className='pub-event-card'+(isSel?' selected':'');
-    div.innerHTML=
-      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
-        '<div class="event-dot" style="background:'+(isActive?'var(--k)':isPast?'var(--muted)':'var(--gold)')+'"></div>'+
-        '<div style="flex:1">'+
-          '<div style="font-weight:700;font-size:15px">'+ev.name+'</div>'+
-          '<div style="font-size:12px;color:var(--muted)">'+ev.startDate+(ev.endDate!==ev.startDate?' → '+ev.endDate:'')+(ev.location?' • '+ev.location:'')+'</div>'+
-        '</div>'+
-        '<div style="display:flex;gap:8px;align-items:center">'+
-          '<span style="font-size:12px;color:var(--muted)">📸 '+photos.length+' фото</span>'+
-          '<span style="font-size:12px;color:var(--muted)">💰 '+fmt(evTotal)+'</span>'+
-        '</div>'+
-      '</div>';
-    div.onclick=function(){selectEventForPublish(ev.fbKey);};
-    el.appendChild(div);
-  });
-}
-
-function selectEventForPublish(fbKey){
-  selectedEventForPublish=events.find(function(e){return e.fbKey===fbKey;});
-  selectedPhotos=[];
-  renderPubEvents();
-  document.getElementById('pub-workspace').style.display='block';
-  renderPhotoGrid();
-  window.scrollTo({top:0,behavior:'smooth'});
-}
-
-// Photo upload (using base64 stored in Firebase - no Storage needed!)
-function uploadPhotos(input){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var files=Array.from(input.files);
-  if(!files.length)return;
-  var count=0;
-  files.forEach(function(file){
-    var reader=new FileReader();
-    reader.onload=function(e){
-      var photoData={
-        url:e.target.result,
-        name:file.name,
-        eventId:selectedEventForPublish.fbKey,
-        uploadedAt:Date.now(),
-        used:false
-      };
-      db.ref('photos').push(photoData,function(){
-        count++;
-        if(count===files.length){
-          toast(files.length+' фото загружено','ok');
-          loadPhotosForEvent(selectedEventForPublish.fbKey);
-        }
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadPhotosForEvent(eventId){
-  db.ref('photos').orderByChild('eventId').equalTo(eventId).once('value',function(snap){
-    var photos=[];
-    snap.forEach(function(c){photos.push(Object.assign({fbKey:c.key},c.val()));});
-    uploadedPhotos[eventId]=photos;
-    renderPhotoGrid();
-  });
-}
-
-
-
-function togglePhoto(fbKey){
-  var eventId=selectedEventForPublish.fbKey;
-  var photos=uploadedPhotos[eventId]||[];
-  var photo=photos.find(function(p){return p.fbKey===fbKey;});if(!photo)return;
-  var idx=selectedPhotos.findIndex(function(p){return p.fbKey===fbKey;});
-  if(idx>=0)selectedPhotos.splice(idx,1);
-  else selectedPhotos.push(photo);
-  renderPhotoGrid();
-  updatePreview();
-}
-
-function deletePhoto(fbKey){
-  if(!confirm('Удалить фото?'))return;
-  db.ref('photos/'+fbKey).remove();
-  var eventId=selectedEventForPublish.fbKey;
-  uploadedPhotos[eventId]=(uploadedPhotos[eventId]||[]).filter(function(p){return p.fbKey!==fbKey;});
-  selectedPhotos=selectedPhotos.filter(function(p){return p.fbKey!==fbKey;});
-  renderPhotoGrid();
-}
-
-// Language switcher
-function switchLang(lang,btn){
-  currentLang=lang;
-  document.querySelectorAll('.lang-btn').forEach(function(b){b.classList.remove('on');});
-  btn.classList.add('on');
-  ['ru','en','ko'].forEach(function(l){
-    var ta=document.getElementById('post-text-'+l);
-    if(ta)ta.style.display=l===lang?'block':'none';
-  });
-}
-
-// AI post generation
-function generatePost(){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var btn=document.getElementById('gen-btn');
-  btn.textContent='⏳ Генерирую...';btn.disabled=true;
-  var ev=selectedEventForPublish;
-  var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-  var total=evSales.reduce(function(a,s){return a+s.price;},0);
-  var prompt='Напиши пост для Telegram канала магазина Bardak Studio о прошедшем мероприятии. '+
-    'Мероприятие: "'+ev.name+'". '+
-    'Дата: '+ev.startDate+(ev.endDate!==ev.startDate?' — '+ev.endDate:'')+'. '+
-    (ev.location?'Место: '+ev.location+'. ':'')+
-    (ev.description?'Описание: '+ev.description+'. ':'')+
-    (total>0?'Выручка: '+fmt(total)+'. ':'')+
-    (ev.hashtags?'Хэштеги: '+ev.hashtags+'. ':'')+
-    'Напиши три версии поста: на русском, английском и корейском. '+
-    'Пиши живым дружелюбным языком, без шаблонных фраз. Каждую версию оберни в теги <ru>...</ru> <en>...</en> <ko>...</ko>. '+
-    'Добавь эмодзи. Текст не длиннее 300 символов каждый.';
-
-  fetch('https://api.anthropic.com/v1/messages',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({
-      model:'claude-sonnet-4-20250514',
-      max_tokens:1000,
-      messages:[{role:'user',content:prompt}]
-    })
-  }).then(function(r){return r.json();})
-  .then(function(data){
-    var text=data.content[0].text;
-    var ru=text.match(/<ru>([\s\S]*?)<\/ru>/);
-    var en=text.match(/<en>([\s\S]*?)<\/en>/);
-    var ko=text.match(/<ko>([\s\S]*?)<\/ko>/);
-    if(ru)document.getElementById('post-text-ru').value=ru[1].trim();
-    if(en)document.getElementById('post-text-en').value=en[1].trim();
-    if(ko)document.getElementById('post-text-ko').value=ko[1].trim();
-    updatePreview();
-    toast('Пост сгенерирован!','ok');
-  }).catch(function(e){
-    toast('Ошибка генерации','err');console.error(e);
-  }).finally(function(){
-    btn.textContent='✨ Сгенерировать через AI';btn.disabled=false;
-  });
-}
-
-// Preview
-function updatePreview(){
-  var lang=currentLang;
-  var text=document.getElementById('post-text-'+lang).value;
-  document.getElementById('preview-text').textContent=text||'Введите текст поста';
-  var photosHtml=selectedPhotos.map(function(p){
-    return '<img class="preview-photo" src="'+p.url+'">';
-  }).join('');
-  document.getElementById('preview-photos').innerHTML=photosHtml;
-}
-
-// Publish to Telegram
-function publishToTelegram(lang){
-  var token=settings.tgToken;
-  var channel=settings.tgChannel;
-  if(!token||!channel){toast('Укажите Bot Token и Channel ID в настройках','err');return;}
-  var text=document.getElementById('post-text-'+lang).value;
-  var ev=selectedEventForPublish;
-  if(!ev){toast('Выберите ивент','err');return;}
-  if(!text){toast('Введите текст поста','err');return;}
-
-  var btn=document.getElementById('pub-btn-ru');
-  if(btn){btn.textContent='⏳ Публикуем...';btn.disabled=true;}
-
-  // Check for duplicates
-  db.ref('posts').orderByChild('eventId').equalTo(ev.fbKey).once('value',function(snap){
-    var existing=[];
-    snap.forEach(function(c){existing.push(c.val());});
-    var alreadyPublished=existing.find(function(p){return p.status==='published'&&p.channel==='telegram'&&p.lang===lang;});
-    if(alreadyPublished){
-      toast('Этот пост уже был опубликован!','warn');
-      if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-      return;
-    }
-    doPublish(token,channel,text,lang,ev,btn);
-  });
-}
-
-function doPublish(token,channel,text,lang,ev,btn,photoIds){
-  var photos=selectedPhotos;
-  var apiBase='https://api.telegram.org/bot'+token;
-  var promise;
-
-  if(photos.length===0){
-    // Text only
-    promise=fetch(apiBase+'/sendMessage',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat_id:channel,text:text,parse_mode:'HTML'})
-    }).then(function(r){return r.json();});
-  } else if(photos.length===1){
-    // Single photo - send as multipart form
-    var b64=photos[0].url.split(',')[1];
-    var bin=atob(b64);
-    var arr=new Uint8Array(bin.length);
-    for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-    var blob=new Blob([arr],{type:'image/jpeg'});
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    fd.append('photo',blob,'photo.jpg');
-    fd.append('caption',text);
-    promise=fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-  } else {
-    // Album - send each photo separately then send text
-    var photoPromises=photos.slice(0,10).map(function(p){
-      var b64=p.url.split(',')[1];
-      var bin=atob(b64);
-      var arr=new Uint8Array(bin.length);
-      for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-      var blob=new Blob([arr],{type:'image/jpeg'});
-      var fd=new FormData();
-      fd.append('chat_id',channel);
-      fd.append('photo',blob,'photo.jpg');
-      return fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-    });
-    promise=Promise.all(photoPromises).then(function(results){
-      // Send caption as separate message
-      return fetch(apiBase+'/sendMessage',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({chat_id:channel,text:text})
-      }).then(function(r){return r.json();});
-    });
-  }
-
-  promise.then(function(result){
-    if(result.ok){
-      // Save to posts log
-      var postData={
-        eventId:ev.fbKey,eventName:ev.name,
-        text:text,lang:lang,
-        photoCount:photos.length,
-        photoIds:photoIds||'',
-        channel:'telegram',
-        status:'published',
-        publishedAt:Date.now(),
-        postUrl:'https://t.me/'+channel.replace('@','')
-      };
-      db.ref('posts').push(postData);
-      // Mark event as published
-      // publishStatus not updated — each shop manages their own posts
-      // Mark photos as used
-      photos.forEach(function(p){db.ref('photos/'+p.fbKey).update({used:true});});
-      toast('✅ Опубликовано в Telegram!','ok');
-      renderPubEvents();
-      renderPostLog();
-    } else {
-      var errMsg=result.description||'Неизвестная ошибка';
-      db.ref('posts').push({eventId:ev.fbKey,eventName:ev.name,channel:'telegram',status:'failed',error:errMsg,publishedAt:Date.now()});
-      toast('Ошибка: '+errMsg,'err');
-      renderPostLog();
-    }
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  }).catch(function(e){
-    toast('Ошибка сети','err');
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  });
-}
-
-function saveDraft(){
-  if(!selectedEventForPublish){toast('Выберите ивент','err');return;}
-  var ev=selectedEventForPublish;
-  var curUser=firebase.auth().currentUser;
-  var draftPublisher=curUser?(USER_NAMES[curUser.email]||curUser.email):'Неизвестно';
-  db.ref('posts').push({
-    eventId:ev.fbKey,eventName:ev.name,
-    textRu:document.getElementById('post-text-ru').value,
-    textEn:document.getElementById('post-text-en').value,
-    textKo:document.getElementById('post-text-ko').value,
-    photoCount:selectedPhotos.length,
-    channel:'telegram',
-    status:'draft',
-    publisher:draftPublisher,
-    createdAt:Date.now()
-  });
-  // publishStatus not updated on draft
-  toast('Черновик сохранён','ok');
-  renderPostLog();
-}
-
-// Post log
-function renderPostLog(){
-  db.ref('posts').orderByChild('publishedAt').limitToLast(30).once('value',function(snap){
-    posts=[];snap.forEach(function(c){posts.push(Object.assign({fbKey:c.key},c.val()));});
-    posts.reverse();
-    var el=document.getElementById('post-log');if(!el)return;
-    if(!posts.length){el.innerHTML='<div class="empty">Нет публикаций</div>';return;}
-    el.innerHTML=posts.map(function(p){
-      var t=p.publishedAt?new Date(p.publishedAt).toLocaleString('ru-RU'):'—';
-      var pubName=p.publisher||'';
-      var pubClass=pubName.indexOf('Bardak')>=0?'k':pubName.indexOf('Seal')>=0?'m':'';
-      return '<div class="post-log-row">'+
-        '<span class="status-badge '+p.status+'">'+p.status+'</span>'+
-        (pubName?'<span class="bdg '+pubClass+'" style="font-size:10px;padding:2px 8px">'+pubName.replace(' 🎨','').replace(' 🦭','')+'</span>':'')+
-        '<span style="font-weight:700;flex:1">'+p.eventName+'</span>'+
-        '<span class="bdg" style="background:#F1EFE8;color:#5F5E5A">'+p.channel+'</span>'+
-        '<span style="font-size:12px;color:var(--muted)">'+t+'</span>'+
-        (p.postUrl?'<a href="'+p.postUrl+'" target="_blank" class="btn sm" style="text-decoration:none">🔗</a>':'')+
-        (p.error?'<span style="font-size:11px;color:var(--danger)">'+p.error+'</span>':'')+
-      '</div>';
-    }).join('');
-  });
-}
-
-// Test Telegram
-function testTelegram(){
-  var token=document.getElementById('s-tg-token').value.trim();
-  var channel=document.getElementById('s-tg-channel').value.trim();
-  if(!token||!channel){toast('Заполните токен и ID канала','err');return;}
-  fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({chat_id:channel,text:'✅ Bardak Studio Bot подключён! Всё работает 🐱'})
-  }).then(function(r){return r.json();}).then(function(r){
-    if(r.ok)toast('✅ Тест прошёл!','ok');
-    else toast('Ошибка: '+r.description,'err');
-  }).catch(function(){toast('Ошибка сети','err');});
-}
-
-// Override startListeners to also load posts/settings
-var _origStartListeners=startListeners;
-startListeners=function(){
-  _origStartListeners();
-  loadSettings();
-  renderPostLog();
-  // Watch events changes to update publish tab
-  db.ref('events').on('value',function(){
-    renderPubEvents();
-  });
-};
-
-// Override goTab to load photos when switching to publish
-var _origGoTab=goTab;
-goTab=function(name,btn){
-  _origGoTab(name,btn);
-  if(name==='publish'){
-    renderPubEvents();
-    renderPostLog();
-    if(selectedEventForPublish)loadPhotosForEvent(selectedEventForPublish.fbKey);
-  }
-};
-
-</script>
-<script src="https://cdn.jsdelivr.net/npm/quagga@0.12.1/dist/quagga.min.js">
-// ===== PUBLISH MODULE =====
-var selectedEventForPublish = null;
-var selectedPhotos = []; // [{url, name, id}]
-var uploadedPhotos = {}; // eventId -> [{url, name, id, used}]
-var posts = [];
-var settings = {tgToken:'8822476479:AAHb4B2Mu65cvWbaX_uDHuV4SsJMYNqhXrE', tgChannel:'-1003347726742', autoPublish:false, defaultLang:'ru'};
-var currentLang = 'ru';
-
-// Load settings from Firebase
-function loadSettings(){
-  db.ref('settings').once('value',function(snap){
-    if(snap.val()) Object.assign(settings, snap.val());
-    applySettings();
-  });
-}
-function applySettings(){
-  var tf=document.getElementById('s-tg-token');
-  var cf=document.getElementById('s-tg-channel');
-  var lf=document.getElementById('s-default-lang');
-  var bu=document.getElementById('s-backend-url');
-  var igf=document.getElementById('s-ig-token');
-  var igu=document.getElementById('s-ig-userid');
-  var imgf=document.getElementById('s-imgbb-key');
-  if(tf)tf.value=settings.tgToken||'';
-  if(cf)cf.value=settings.tgChannel||'';
-  if(lf)lf.value=settings.defaultLang||'ru';
-  if(bu)bu.value=BACKEND_URL;
-  if(igf&&settings.igToken)igf.value=settings.igToken;
-  if(igu&&settings.igUserId)igu.value=settings.igUserId;
-  if(imgf&&settings.imgbbKey)imgf.value=settings.imgbbKey;
-  updateToggleUI();
-}
-function saveSetting(key,inputId){
-  var val=document.getElementById(inputId).value.trim();
-  settings[key]=val;
-  db.ref('settings/'+key).set(val);
-  toast('Сохранено','ok');
-}
-function toggleAutoPublish(){
-  settings.autoPublish=!settings.autoPublish;
-  db.ref('settings/autoPublish').set(settings.autoPublish);
-  updateToggleUI();
-  toast(settings.autoPublish?'Автопубликация включена':'Черновики включены', settings.autoPublish?'ok':'warn');
-}
-function updateToggleUI(){
-  var btn=document.getElementById('toggle-auto');
-  var lbl=document.getElementById('toggle-auto-lbl');
-  if(!btn)return;
-  btn.className='toggle'+(settings.autoPublish?' on':'');
-  if(lbl)lbl.textContent=settings.autoPublish?'Вкл — автопубликация':'Выкл — черновики';
-}
-
-// Render events list in publish tab
-function renderPubEvents(){
-  var el=document.getElementById('pub-events-list');if(!el)return;
-  if(!events.length){el.innerHTML='<div class="empty">Нет ивентов — создайте их на вкладке «Ивенты»</div>';return;}
-  el.innerHTML=events.map(function(ev){
-    var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-    var evTotal=evSales.reduce(function(a,s){return a+s.price;},0);
-    var photos=uploadedPhotos[ev.fbKey]||[];
-    var today=new Date().toISOString().slice(0,10);
-    var isActive=ev.startDate<=today&&ev.endDate>=today;
-    var isPast=ev.endDate<today;
-    return '<div class="pub-event-card'+(selectedEventForPublish&&selectedEventForPublish.fbKey===ev.fbKey?' selected':'')+'" data-id="'+ev.fbKey+'" onclick="selectEventForPublish(this.dataset.id)">'+
-      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
-        '<div class="event-dot" style="background:'+(isActive?'var(--k)':isPast?'var(--muted)':'var(--gold)')+'"></div>'+
-        '<div style="flex:1">'+
-          '<div style="font-weight:700;font-size:15px">'+ev.name+'</div>'+
-          '<div style="font-size:12px;color:var(--muted)">'+ev.startDate+(ev.endDate!==ev.startDate?' → '+ev.endDate:'')+(ev.location?' • '+ev.location:'')+'</div>'+
-        '</div>'+
-        '<div style="display:flex;gap:8px;align-items:center">'+
-          '<span style="font-size:12px;color:var(--muted)">📸 '+photos.length+' фото</span>'+
-          '<span style="font-size:12px;color:var(--muted)">💰 '+fmt(evTotal)+'</span>'+
-          ''+ // publishStatus removed
-        '</div>'+
-      '</div>'+
-    '</div>';
-  }).join('');
-}
-
-function selectEventForPublish(fbKey){
-  selectedEventForPublish=events.find(function(e){return e.fbKey===fbKey;});
-  selectedPhotos=[];
-  renderPubEvents();
-  document.getElementById('pub-workspace').style.display='block';
-  renderPhotoGrid();
-  window.scrollTo({top:0,behavior:'smooth'});
-}
-
-// Photo upload (using base64 stored in Firebase - no Storage needed!)
-function uploadPhotos(input){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var files=Array.from(input.files);
-  if(!files.length)return;
-  var count=0;
-  files.forEach(function(file){
-    var reader=new FileReader();
-    reader.onload=function(e){
-      var photoData={
-        url:e.target.result,
-        name:file.name,
-        eventId:selectedEventForPublish.fbKey,
-        uploadedAt:Date.now(),
-        used:false
-      };
-      db.ref('photos').push(photoData,function(){
-        count++;
-        if(count===files.length){
-          toast(files.length+' фото загружено','ok');
-          loadPhotosForEvent(selectedEventForPublish.fbKey);
-        }
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadPhotosForEvent(eventId){
-  db.ref('photos').orderByChild('eventId').equalTo(eventId).once('value',function(snap){
-    var photos=[];
-    snap.forEach(function(c){photos.push(Object.assign({fbKey:c.key},c.val()));});
-    uploadedPhotos[eventId]=photos;
-    renderPhotoGrid();
-  });
-}
-
-
-
-function togglePhoto(fbKey){
-  var eventId=selectedEventForPublish.fbKey;
-  var photos=uploadedPhotos[eventId]||[];
-  var photo=photos.find(function(p){return p.fbKey===fbKey;});if(!photo)return;
-  var idx=selectedPhotos.findIndex(function(p){return p.fbKey===fbKey;});
-  if(idx>=0)selectedPhotos.splice(idx,1);
-  else selectedPhotos.push(photo);
-  renderPhotoGrid();
-  updatePreview();
-}
-
-function deletePhoto(fbKey){
-  if(!confirm('Удалить фото?'))return;
-  db.ref('photos/'+fbKey).remove();
-  var eventId=selectedEventForPublish.fbKey;
-  uploadedPhotos[eventId]=(uploadedPhotos[eventId]||[]).filter(function(p){return p.fbKey!==fbKey;});
-  selectedPhotos=selectedPhotos.filter(function(p){return p.fbKey!==fbKey;});
-  renderPhotoGrid();
-}
-
-// Language switcher
-function switchLang(lang,btn){
-  currentLang=lang;
-  document.querySelectorAll('.lang-btn').forEach(function(b){b.classList.remove('on');});
-  btn.classList.add('on');
-  ['ru','en','ko'].forEach(function(l){
-    var ta=document.getElementById('post-text-'+l);
-    if(ta)ta.style.display=l===lang?'block':'none';
-  });
-}
-
-// AI post generation
-function generatePost(){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var btn=document.getElementById('gen-btn');
-  btn.textContent='⏳ Генерирую...';btn.disabled=true;
-  var ev=selectedEventForPublish;
-  var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-  var total=evSales.reduce(function(a,s){return a+s.price;},0);
-  var prompt='Напиши пост для Telegram канала магазина Bardak Studio о прошедшем мероприятии. '+
-    'Мероприятие: "'+ev.name+'". '+
-    'Дата: '+ev.startDate+(ev.endDate!==ev.startDate?' — '+ev.endDate:'')+'. '+
-    (ev.location?'Место: '+ev.location+'. ':'')+
-    (ev.description?'Описание: '+ev.description+'. ':'')+
-    (total>0?'Выручка: '+fmt(total)+'. ':'')+
-    (ev.hashtags?'Хэштеги: '+ev.hashtags+'. ':'')+
-    'Напиши три версии поста: на русском, английском и корейском. '+
-    'Пиши живым дружелюбным языком, без шаблонных фраз. Каждую версию оберни в теги <ru>...</ru> <en>...</en> <ko>...</ko>. '+
-    'Добавь эмодзи. Текст не длиннее 300 символов каждый.';
-
-  fetch('https://api.anthropic.com/v1/messages',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({
-      model:'claude-sonnet-4-20250514',
-      max_tokens:1000,
-      messages:[{role:'user',content:prompt}]
-    })
-  }).then(function(r){return r.json();})
-  .then(function(data){
-    var text=data.content[0].text;
-    var ru=text.match(/<ru>([\s\S]*?)<\/ru>/);
-    var en=text.match(/<en>([\s\S]*?)<\/en>/);
-    var ko=text.match(/<ko>([\s\S]*?)<\/ko>/);
-    if(ru)document.getElementById('post-text-ru').value=ru[1].trim();
-    if(en)document.getElementById('post-text-en').value=en[1].trim();
-    if(ko)document.getElementById('post-text-ko').value=ko[1].trim();
-    updatePreview();
-    toast('Пост сгенерирован!','ok');
-  }).catch(function(e){
-    toast('Ошибка генерации','err');console.error(e);
-  }).finally(function(){
-    btn.textContent='✨ Сгенерировать через AI';btn.disabled=false;
-  });
-}
-
-// Preview
-function updatePreview(){
-  var lang=currentLang;
-  var text=document.getElementById('post-text-'+lang).value;
-  document.getElementById('preview-text').textContent=text||'Введите текст поста';
-  var photosHtml=selectedPhotos.map(function(p){
-    return '<img class="preview-photo" src="'+p.url+'">';
-  }).join('');
-  document.getElementById('preview-photos').innerHTML=photosHtml;
-}
-
-// Publish to Telegram
-function publishToTelegram(lang){
-  var token=settings.tgToken;
-  var channel=settings.tgChannel;
-  if(!token||!channel){toast('Укажите Bot Token и Channel ID в настройках','err');return;}
-  var text=document.getElementById('post-text-'+lang).value;
-  var ev=selectedEventForPublish;
-  if(!ev){toast('Выберите ивент','err');return;}
-  if(!text){toast('Введите текст поста','err');return;}
-
-  var btn=document.getElementById('pub-btn-ru');
-  if(btn){btn.textContent='⏳ Публикуем...';btn.disabled=true;}
-
-  // Check for duplicates
-  db.ref('posts').orderByChild('eventId').equalTo(ev.fbKey).once('value',function(snap){
-    var existing=[];
-    snap.forEach(function(c){existing.push(c.val());});
-    var alreadyPublished=existing.find(function(p){return p.status==='published'&&p.channel==='telegram'&&p.lang===lang;});
-    if(alreadyPublished){
-      toast('Этот пост уже был опубликован!','warn');
-      if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-      return;
-    }
-    doPublish(token,channel,text,lang,ev,btn);
-  });
-}
-
-function doPublish(token,channel,text,lang,ev,btn,photoIds){
-  var photos=selectedPhotos;
-  var apiBase='https://api.telegram.org/bot'+token;
-  var promise;
-
-  if(photos.length===0){
-    // Text only
-    promise=fetch(apiBase+'/sendMessage',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat_id:channel,text:text,parse_mode:'HTML'})
-    }).then(function(r){return r.json();});
-  } else if(photos.length===1){
-    // Single photo - send as multipart form
-    var b64=photos[0].url.split(',')[1];
-    var bin=atob(b64);
-    var arr=new Uint8Array(bin.length);
-    for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-    var blob=new Blob([arr],{type:'image/jpeg'});
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    fd.append('photo',blob,'photo.jpg');
-    fd.append('caption',text);
-    promise=fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-  } else {
-    // Album - send each photo separately then send text
-    var photoPromises=photos.slice(0,10).map(function(p){
-      var b64=p.url.split(',')[1];
-      var bin=atob(b64);
-      var arr=new Uint8Array(bin.length);
-      for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-      var blob=new Blob([arr],{type:'image/jpeg'});
-      var fd=new FormData();
-      fd.append('chat_id',channel);
-      fd.append('photo',blob,'photo.jpg');
-      return fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-    });
-    promise=Promise.all(photoPromises).then(function(results){
-      // Send caption as separate message
-      return fetch(apiBase+'/sendMessage',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({chat_id:channel,text:text})
-      }).then(function(r){return r.json();});
-    });
-  }
-
-  promise.then(function(result){
-    if(result.ok){
-      // Save to posts log
-      var postData={
-        eventId:ev.fbKey,eventName:ev.name,
-        text:text,lang:lang,
-        photoCount:photos.length,
-        photoIds:photoIds||'',
-        channel:'telegram',
-        status:'published',
-        publishedAt:Date.now(),
-        postUrl:'https://t.me/'+channel.replace('@','')
-      };
-      db.ref('posts').push(postData);
-      // Mark event as published
-      // publishStatus not updated — each shop manages their own posts
-      // Mark photos as used
-      photos.forEach(function(p){db.ref('photos/'+p.fbKey).update({used:true});});
-      toast('✅ Опубликовано в Telegram!','ok');
-      renderPubEvents();
-      renderPostLog();
-    } else {
-      var errMsg=result.description||'Неизвестная ошибка';
-      db.ref('posts').push({eventId:ev.fbKey,eventName:ev.name,channel:'telegram',status:'failed',error:errMsg,publishedAt:Date.now()});
-      toast('Ошибка: '+errMsg,'err');
-      renderPostLog();
-    }
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  }).catch(function(e){
-    toast('Ошибка сети','err');
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  });
-}
-
-function saveDraft(){
-  if(!selectedEventForPublish){toast('Выберите ивент','err');return;}
-  var ev=selectedEventForPublish;
-  var curUser=firebase.auth().currentUser;
-  var draftPublisher=curUser?(USER_NAMES[curUser.email]||curUser.email):'Неизвестно';
-  db.ref('posts').push({
-    eventId:ev.fbKey,eventName:ev.name,
-    textRu:document.getElementById('post-text-ru').value,
-    textEn:document.getElementById('post-text-en').value,
-    textKo:document.getElementById('post-text-ko').value,
-    photoCount:selectedPhotos.length,
-    channel:'telegram',
-    status:'draft',
-    publisher:draftPublisher,
-    createdAt:Date.now()
-  });
-  // publishStatus not updated on draft
-  toast('Черновик сохранён','ok');
-  renderPostLog();
-}
-
-// Post log
-function renderPostLog(){
-  db.ref('posts').orderByChild('publishedAt').limitToLast(30).once('value',function(snap){
-    posts=[];snap.forEach(function(c){posts.push(Object.assign({fbKey:c.key},c.val()));});
-    posts.reverse();
-    var el=document.getElementById('post-log');if(!el)return;
-    if(!posts.length){el.innerHTML='<div class="empty">Нет публикаций</div>';return;}
-    el.innerHTML=posts.map(function(p){
-      var t=p.publishedAt?new Date(p.publishedAt).toLocaleString('ru-RU'):'—';
-      var pubName=p.publisher||'';
-      var pubClass=pubName.indexOf('Bardak')>=0?'k':pubName.indexOf('Seal')>=0?'m':'';
-      return '<div class="post-log-row">'+
-        '<span class="status-badge '+p.status+'">'+p.status+'</span>'+
-        (pubName?'<span class="bdg '+pubClass+'" style="font-size:10px;padding:2px 8px">'+pubName.replace(' 🎨','').replace(' 🦭','')+'</span>':'')+
-        '<span style="font-weight:700;flex:1">'+p.eventName+'</span>'+
-        '<span class="bdg" style="background:#F1EFE8;color:#5F5E5A">'+p.channel+'</span>'+
-        '<span style="font-size:12px;color:var(--muted)">'+t+'</span>'+
-        (p.postUrl?'<a href="'+p.postUrl+'" target="_blank" class="btn sm" style="text-decoration:none">🔗</a>':'')+
-        (p.error?'<span style="font-size:11px;color:var(--danger)">'+p.error+'</span>':'')+
-      '</div>';
-    }).join('');
-  });
-}
-
-// Test Telegram
-function testTelegram(){
-  var token=document.getElementById('s-tg-token').value.trim();
-  var channel=document.getElementById('s-tg-channel').value.trim();
-  if(!token||!channel){toast('Заполните токен и ID канала','err');return;}
-  fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({chat_id:channel,text:'✅ Bardak Studio Bot подключён! Всё работает 🐱'})
-  }).then(function(r){return r.json();}).then(function(r){
-    if(r.ok)toast('✅ Тест прошёл!','ok');
-    else toast('Ошибка: '+r.description,'err');
-  }).catch(function(){toast('Ошибка сети','err');});
-}
-
-// Override startListeners to also load posts/settings
-var _origStartListeners=startListeners;
-startListeners=function(){
-  _origStartListeners();
-  loadSettings();
-  renderPostLog();
-  // Watch events changes to update publish tab
-  db.ref('events').on('value',function(){
-    renderPubEvents();
-  });
-};
-
-// Override goTab to load photos when switching to publish
-var _origGoTab=goTab;
-goTab=function(name,btn){
-  _origGoTab(name,btn);
-  if(name==='publish'){
-    renderPubEvents();
-    renderPostLog();
-    if(selectedEventForPublish)loadPhotosForEvent(selectedEventForPublish.fbKey);
-  }
-};
-
-</script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js">
-// ===== PUBLISH MODULE =====
-var selectedEventForPublish = null;
-var selectedPhotos = []; // [{url, name, id}]
-var uploadedPhotos = {}; // eventId -> [{url, name, id, used}]
-var posts = [];
-var settings = {tgToken:'8822476479:AAHb4B2Mu65cvWbaX_uDHuV4SsJMYNqhXrE', tgChannel:'-1003347726742', autoPublish:false, defaultLang:'ru'};
-var currentLang = 'ru';
-
-// Load settings from Firebase
-function loadSettings(){
-  db.ref('settings').once('value',function(snap){
-    if(snap.val()) Object.assign(settings, snap.val());
-    applySettings();
-  });
-}
-function applySettings(){
-  var tf=document.getElementById('s-tg-token');
-  var cf=document.getElementById('s-tg-channel');
-  var lf=document.getElementById('s-default-lang');
-  var bu=document.getElementById('s-backend-url');
-  var igf=document.getElementById('s-ig-token');
-  var igu=document.getElementById('s-ig-userid');
-  var imgf=document.getElementById('s-imgbb-key');
-  if(tf)tf.value=settings.tgToken||'';
-  if(cf)cf.value=settings.tgChannel||'';
-  if(lf)lf.value=settings.defaultLang||'ru';
-  if(bu)bu.value=BACKEND_URL;
-  if(igf&&settings.igToken)igf.value=settings.igToken;
-  if(igu&&settings.igUserId)igu.value=settings.igUserId;
-  if(imgf&&settings.imgbbKey)imgf.value=settings.imgbbKey;
-  updateToggleUI();
-}
-function saveSetting(key,inputId){
-  var val=document.getElementById(inputId).value.trim();
-  settings[key]=val;
-  db.ref('settings/'+key).set(val);
-  toast('Сохранено','ok');
-}
-function toggleAutoPublish(){
-  settings.autoPublish=!settings.autoPublish;
-  db.ref('settings/autoPublish').set(settings.autoPublish);
-  updateToggleUI();
-  toast(settings.autoPublish?'Автопубликация включена':'Черновики включены', settings.autoPublish?'ok':'warn');
-}
-function updateToggleUI(){
-  var btn=document.getElementById('toggle-auto');
-  var lbl=document.getElementById('toggle-auto-lbl');
-  if(!btn)return;
-  btn.className='toggle'+(settings.autoPublish?' on':'');
-  if(lbl)lbl.textContent=settings.autoPublish?'Вкл — автопубликация':'Выкл — черновики';
-}
-
-// Render events list in publish tab
-function renderPubEvents(){
-  var el=document.getElementById('pub-events-list');if(!el)return;
-  if(!events.length){el.innerHTML='<div class="empty">Нет ивентов — создайте их на вкладке «Ивенты»</div>';return;}
-  el.innerHTML=events.map(function(ev){
-    var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-    var evTotal=evSales.reduce(function(a,s){return a+s.price;},0);
-    var photos=uploadedPhotos[ev.fbKey]||[];
-    var today=new Date().toISOString().slice(0,10);
-    var isActive=ev.startDate<=today&&ev.endDate>=today;
-    var isPast=ev.endDate<today;
-    return '<div class="pub-event-card'+(selectedEventForPublish&&selectedEventForPublish.fbKey===ev.fbKey?' selected':'')+'" data-id="'+ev.fbKey+'" onclick="selectEventForPublish(this.dataset.id)">'+
-      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
-        '<div class="event-dot" style="background:'+(isActive?'var(--k)':isPast?'var(--muted)':'var(--gold)')+'"></div>'+
-        '<div style="flex:1">'+
-          '<div style="font-weight:700;font-size:15px">'+ev.name+'</div>'+
-          '<div style="font-size:12px;color:var(--muted)">'+ev.startDate+(ev.endDate!==ev.startDate?' → '+ev.endDate:'')+(ev.location?' • '+ev.location:'')+'</div>'+
-        '</div>'+
-        '<div style="display:flex;gap:8px;align-items:center">'+
-          '<span style="font-size:12px;color:var(--muted)">📸 '+photos.length+' фото</span>'+
-          '<span style="font-size:12px;color:var(--muted)">💰 '+fmt(evTotal)+'</span>'+
-          ''+ // publishStatus removed
-        '</div>'+
-      '</div>'+
-    '</div>';
-  }).join('');
-}
-
-function selectEventForPublish(fbKey){
-  selectedEventForPublish=events.find(function(e){return e.fbKey===fbKey;});
-  selectedPhotos=[];
-  renderPubEvents();
-  document.getElementById('pub-workspace').style.display='block';
-  renderPhotoGrid();
-  window.scrollTo({top:0,behavior:'smooth'});
-}
-
-// Photo upload (using base64 stored in Firebase - no Storage needed!)
-function uploadPhotos(input){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var files=Array.from(input.files);
-  if(!files.length)return;
-  var count=0;
-  files.forEach(function(file){
-    var reader=new FileReader();
-    reader.onload=function(e){
-      var photoData={
-        url:e.target.result,
-        name:file.name,
-        eventId:selectedEventForPublish.fbKey,
-        uploadedAt:Date.now(),
-        used:false
-      };
-      db.ref('photos').push(photoData,function(){
-        count++;
-        if(count===files.length){
-          toast(files.length+' фото загружено','ok');
-          loadPhotosForEvent(selectedEventForPublish.fbKey);
-        }
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadPhotosForEvent(eventId){
-  db.ref('photos').orderByChild('eventId').equalTo(eventId).once('value',function(snap){
-    var photos=[];
-    snap.forEach(function(c){photos.push(Object.assign({fbKey:c.key},c.val()));});
-    uploadedPhotos[eventId]=photos;
-    renderPhotoGrid();
-  });
-}
-
-
-
-function togglePhoto(fbKey){
-  var eventId=selectedEventForPublish.fbKey;
-  var photos=uploadedPhotos[eventId]||[];
-  var photo=photos.find(function(p){return p.fbKey===fbKey;});if(!photo)return;
-  var idx=selectedPhotos.findIndex(function(p){return p.fbKey===fbKey;});
-  if(idx>=0)selectedPhotos.splice(idx,1);
-  else selectedPhotos.push(photo);
-  renderPhotoGrid();
-  updatePreview();
-}
-
-function deletePhoto(fbKey){
-  if(!confirm('Удалить фото?'))return;
-  db.ref('photos/'+fbKey).remove();
-  var eventId=selectedEventForPublish.fbKey;
-  uploadedPhotos[eventId]=(uploadedPhotos[eventId]||[]).filter(function(p){return p.fbKey!==fbKey;});
-  selectedPhotos=selectedPhotos.filter(function(p){return p.fbKey!==fbKey;});
-  renderPhotoGrid();
-}
-
-// Language switcher
-function switchLang(lang,btn){
-  currentLang=lang;
-  document.querySelectorAll('.lang-btn').forEach(function(b){b.classList.remove('on');});
-  btn.classList.add('on');
-  ['ru','en','ko'].forEach(function(l){
-    var ta=document.getElementById('post-text-'+l);
-    if(ta)ta.style.display=l===lang?'block':'none';
-  });
-}
-
-// AI post generation
-function generatePost(){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var btn=document.getElementById('gen-btn');
-  btn.textContent='⏳ Генерирую...';btn.disabled=true;
-  var ev=selectedEventForPublish;
-  var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-  var total=evSales.reduce(function(a,s){return a+s.price;},0);
-  var prompt='Напиши пост для Telegram канала магазина Bardak Studio о прошедшем мероприятии. '+
-    'Мероприятие: "'+ev.name+'". '+
-    'Дата: '+ev.startDate+(ev.endDate!==ev.startDate?' — '+ev.endDate:'')+'. '+
-    (ev.location?'Место: '+ev.location+'. ':'')+
-    (ev.description?'Описание: '+ev.description+'. ':'')+
-    (total>0?'Выручка: '+fmt(total)+'. ':'')+
-    (ev.hashtags?'Хэштеги: '+ev.hashtags+'. ':'')+
-    'Напиши три версии поста: на русском, английском и корейском. '+
-    'Пиши живым дружелюбным языком, без шаблонных фраз. Каждую версию оберни в теги <ru>...</ru> <en>...</en> <ko>...</ko>. '+
-    'Добавь эмодзи. Текст не длиннее 300 символов каждый.';
-
-  fetch('https://api.anthropic.com/v1/messages',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({
-      model:'claude-sonnet-4-20250514',
-      max_tokens:1000,
-      messages:[{role:'user',content:prompt}]
-    })
-  }).then(function(r){return r.json();})
-  .then(function(data){
-    var text=data.content[0].text;
-    var ru=text.match(/<ru>([\s\S]*?)<\/ru>/);
-    var en=text.match(/<en>([\s\S]*?)<\/en>/);
-    var ko=text.match(/<ko>([\s\S]*?)<\/ko>/);
-    if(ru)document.getElementById('post-text-ru').value=ru[1].trim();
-    if(en)document.getElementById('post-text-en').value=en[1].trim();
-    if(ko)document.getElementById('post-text-ko').value=ko[1].trim();
-    updatePreview();
-    toast('Пост сгенерирован!','ok');
-  }).catch(function(e){
-    toast('Ошибка генерации','err');console.error(e);
-  }).finally(function(){
-    btn.textContent='✨ Сгенерировать через AI';btn.disabled=false;
-  });
-}
-
-// Preview
-function updatePreview(){
-  var lang=currentLang;
-  var text=document.getElementById('post-text-'+lang).value;
-  document.getElementById('preview-text').textContent=text||'Введите текст поста';
-  var photosHtml=selectedPhotos.map(function(p){
-    return '<img class="preview-photo" src="'+p.url+'">';
-  }).join('');
-  document.getElementById('preview-photos').innerHTML=photosHtml;
-}
-
-// Publish to Telegram
-function publishToTelegram(lang){
-  var token=settings.tgToken;
-  var channel=settings.tgChannel;
-  if(!token||!channel){toast('Укажите Bot Token и Channel ID в настройках','err');return;}
-  var text=document.getElementById('post-text-'+lang).value;
-  var ev=selectedEventForPublish;
-  if(!ev){toast('Выберите ивент','err');return;}
-  if(!text){toast('Введите текст поста','err');return;}
-
-  var btn=document.getElementById('pub-btn-ru');
-  if(btn){btn.textContent='⏳ Публикуем...';btn.disabled=true;}
-
-  // Check for duplicates
-  db.ref('posts').orderByChild('eventId').equalTo(ev.fbKey).once('value',function(snap){
-    var existing=[];
-    snap.forEach(function(c){existing.push(c.val());});
-    var alreadyPublished=existing.find(function(p){return p.status==='published'&&p.channel==='telegram'&&p.lang===lang;});
-    if(alreadyPublished){
-      toast('Этот пост уже был опубликован!','warn');
-      if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-      return;
-    }
-    doPublish(token,channel,text,lang,ev,btn);
-  });
-}
-
-function doPublish(token,channel,text,lang,ev,btn,photoIds){
-  var photos=selectedPhotos;
-  var apiBase='https://api.telegram.org/bot'+token;
-  var promise;
-
-  if(photos.length===0){
-    // Text only
-    promise=fetch(apiBase+'/sendMessage',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat_id:channel,text:text,parse_mode:'HTML'})
-    }).then(function(r){return r.json();});
-  } else if(photos.length===1){
-    // Single photo - send as multipart form
-    var b64=photos[0].url.split(',')[1];
-    var bin=atob(b64);
-    var arr=new Uint8Array(bin.length);
-    for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-    var blob=new Blob([arr],{type:'image/jpeg'});
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    fd.append('photo',blob,'photo.jpg');
-    fd.append('caption',text);
-    promise=fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-  } else {
-    // Album - send each photo separately then send text
-    var photoPromises=photos.slice(0,10).map(function(p){
-      var b64=p.url.split(',')[1];
-      var bin=atob(b64);
-      var arr=new Uint8Array(bin.length);
-      for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-      var blob=new Blob([arr],{type:'image/jpeg'});
-      var fd=new FormData();
-      fd.append('chat_id',channel);
-      fd.append('photo',blob,'photo.jpg');
-      return fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-    });
-    promise=Promise.all(photoPromises).then(function(results){
-      // Send caption as separate message
-      return fetch(apiBase+'/sendMessage',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({chat_id:channel,text:text})
-      }).then(function(r){return r.json();});
-    });
-  }
-
-  promise.then(function(result){
-    if(result.ok){
-      // Save to posts log
-      var postData={
-        eventId:ev.fbKey,eventName:ev.name,
-        text:text,lang:lang,
-        photoCount:photos.length,
-        photoIds:photoIds||'',
-        channel:'telegram',
-        status:'published',
-        publishedAt:Date.now(),
-        postUrl:'https://t.me/'+channel.replace('@','')
-      };
-      db.ref('posts').push(postData);
-      // Mark event as published
-      // publishStatus not updated — each shop manages their own posts
-      // Mark photos as used
-      photos.forEach(function(p){db.ref('photos/'+p.fbKey).update({used:true});});
-      toast('✅ Опубликовано в Telegram!','ok');
-      renderPubEvents();
-      renderPostLog();
-    } else {
-      var errMsg=result.description||'Неизвестная ошибка';
-      db.ref('posts').push({eventId:ev.fbKey,eventName:ev.name,channel:'telegram',status:'failed',error:errMsg,publishedAt:Date.now()});
-      toast('Ошибка: '+errMsg,'err');
-      renderPostLog();
-    }
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  }).catch(function(e){
-    toast('Ошибка сети','err');
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  });
-}
-
-function saveDraft(){
-  if(!selectedEventForPublish){toast('Выберите ивент','err');return;}
-  var ev=selectedEventForPublish;
-  var curUser=firebase.auth().currentUser;
-  var draftPublisher=curUser?(USER_NAMES[curUser.email]||curUser.email):'Неизвестно';
-  db.ref('posts').push({
-    eventId:ev.fbKey,eventName:ev.name,
-    textRu:document.getElementById('post-text-ru').value,
-    textEn:document.getElementById('post-text-en').value,
-    textKo:document.getElementById('post-text-ko').value,
-    photoCount:selectedPhotos.length,
-    channel:'telegram',
-    status:'draft',
-    publisher:draftPublisher,
-    createdAt:Date.now()
-  });
-  // publishStatus not updated on draft
-  toast('Черновик сохранён','ok');
-  renderPostLog();
-}
-
-// Post log
-function renderPostLog(){
-  db.ref('posts').orderByChild('publishedAt').limitToLast(30).once('value',function(snap){
-    posts=[];snap.forEach(function(c){posts.push(Object.assign({fbKey:c.key},c.val()));});
-    posts.reverse();
-    var el=document.getElementById('post-log');if(!el)return;
-    if(!posts.length){el.innerHTML='<div class="empty">Нет публикаций</div>';return;}
-    el.innerHTML=posts.map(function(p){
-      var t=p.publishedAt?new Date(p.publishedAt).toLocaleString('ru-RU'):'—';
-      var pubName=p.publisher||'';
-      var pubClass=pubName.indexOf('Bardak')>=0?'k':pubName.indexOf('Seal')>=0?'m':'';
-      return '<div class="post-log-row">'+
-        '<span class="status-badge '+p.status+'">'+p.status+'</span>'+
-        (pubName?'<span class="bdg '+pubClass+'" style="font-size:10px;padding:2px 8px">'+pubName.replace(' 🎨','').replace(' 🦭','')+'</span>':'')+
-        '<span style="font-weight:700;flex:1">'+p.eventName+'</span>'+
-        '<span class="bdg" style="background:#F1EFE8;color:#5F5E5A">'+p.channel+'</span>'+
-        '<span style="font-size:12px;color:var(--muted)">'+t+'</span>'+
-        (p.postUrl?'<a href="'+p.postUrl+'" target="_blank" class="btn sm" style="text-decoration:none">🔗</a>':'')+
-        (p.error?'<span style="font-size:11px;color:var(--danger)">'+p.error+'</span>':'')+
-      '</div>';
-    }).join('');
-  });
-}
-
-// Test Telegram
-function testTelegram(){
-  var token=document.getElementById('s-tg-token').value.trim();
-  var channel=document.getElementById('s-tg-channel').value.trim();
-  if(!token||!channel){toast('Заполните токен и ID канала','err');return;}
-  fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({chat_id:channel,text:'✅ Bardak Studio Bot подключён! Всё работает 🐱'})
-  }).then(function(r){return r.json();}).then(function(r){
-    if(r.ok)toast('✅ Тест прошёл!','ok');
-    else toast('Ошибка: '+r.description,'err');
-  }).catch(function(){toast('Ошибка сети','err');});
-}
-
-// Override startListeners to also load posts/settings
-var _origStartListeners=startListeners;
-startListeners=function(){
-  _origStartListeners();
-  loadSettings();
-  renderPostLog();
-  // Watch events changes to update publish tab
-  db.ref('events').on('value',function(){
-    renderPubEvents();
-  });
-};
-
-// Override goTab to load photos when switching to publish
-var _origGoTab=goTab;
-goTab=function(name,btn){
-  _origGoTab(name,btn);
-  if(name==='publish'){
-    renderPubEvents();
-    renderPostLog();
-    if(selectedEventForPublish)loadPhotosForEvent(selectedEventForPublish.fbKey);
-  }
-};
-
-</script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js">
-// ===== PUBLISH MODULE =====
-var selectedEventForPublish = null;
-var selectedPhotos = []; // [{url, name, id}]
-var uploadedPhotos = {}; // eventId -> [{url, name, id, used}]
-var posts = [];
-var settings = {tgToken:'8822476479:AAHb4B2Mu65cvWbaX_uDHuV4SsJMYNqhXrE', tgChannel:'-1003347726742', autoPublish:false, defaultLang:'ru'};
-var currentLang = 'ru';
-
-// Load settings from Firebase
-function loadSettings(){
-  db.ref('settings').once('value',function(snap){
-    if(snap.val()) Object.assign(settings, snap.val());
-    applySettings();
-  });
-}
-function applySettings(){
-  var tf=document.getElementById('s-tg-token');
-  var cf=document.getElementById('s-tg-channel');
-  var lf=document.getElementById('s-default-lang');
-  var bu=document.getElementById('s-backend-url');
-  var igf=document.getElementById('s-ig-token');
-  var igu=document.getElementById('s-ig-userid');
-  var imgf=document.getElementById('s-imgbb-key');
-  if(tf)tf.value=settings.tgToken||'';
-  if(cf)cf.value=settings.tgChannel||'';
-  if(lf)lf.value=settings.defaultLang||'ru';
-  if(bu)bu.value=BACKEND_URL;
-  if(igf&&settings.igToken)igf.value=settings.igToken;
-  if(igu&&settings.igUserId)igu.value=settings.igUserId;
-  if(imgf&&settings.imgbbKey)imgf.value=settings.imgbbKey;
-  updateToggleUI();
-}
-function saveSetting(key,inputId){
-  var val=document.getElementById(inputId).value.trim();
-  settings[key]=val;
-  db.ref('settings/'+key).set(val);
-  toast('Сохранено','ok');
-}
-function toggleAutoPublish(){
-  settings.autoPublish=!settings.autoPublish;
-  db.ref('settings/autoPublish').set(settings.autoPublish);
-  updateToggleUI();
-  toast(settings.autoPublish?'Автопубликация включена':'Черновики включены', settings.autoPublish?'ok':'warn');
-}
-function updateToggleUI(){
-  var btn=document.getElementById('toggle-auto');
-  var lbl=document.getElementById('toggle-auto-lbl');
-  if(!btn)return;
-  btn.className='toggle'+(settings.autoPublish?' on':'');
-  if(lbl)lbl.textContent=settings.autoPublish?'Вкл — автопубликация':'Выкл — черновики';
-}
-
-// Render events list in publish tab
-function renderPubEvents(){
-  var el=document.getElementById('pub-events-list');if(!el)return;
-  if(!events.length){el.innerHTML='<div class="empty">Нет ивентов — создайте их на вкладке «Ивенты»</div>';return;}
-  el.innerHTML=events.map(function(ev){
-    var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-    var evTotal=evSales.reduce(function(a,s){return a+s.price;},0);
-    var photos=uploadedPhotos[ev.fbKey]||[];
-    var today=new Date().toISOString().slice(0,10);
-    var isActive=ev.startDate<=today&&ev.endDate>=today;
-    var isPast=ev.endDate<today;
-    return '<div class="pub-event-card'+(selectedEventForPublish&&selectedEventForPublish.fbKey===ev.fbKey?' selected':'')+'" data-id="'+ev.fbKey+'" onclick="selectEventForPublish(this.dataset.id)">'+
-      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
-        '<div class="event-dot" style="background:'+(isActive?'var(--k)':isPast?'var(--muted)':'var(--gold)')+'"></div>'+
-        '<div style="flex:1">'+
-          '<div style="font-weight:700;font-size:15px">'+ev.name+'</div>'+
-          '<div style="font-size:12px;color:var(--muted)">'+ev.startDate+(ev.endDate!==ev.startDate?' → '+ev.endDate:'')+(ev.location?' • '+ev.location:'')+'</div>'+
-        '</div>'+
-        '<div style="display:flex;gap:8px;align-items:center">'+
-          '<span style="font-size:12px;color:var(--muted)">📸 '+photos.length+' фото</span>'+
-          '<span style="font-size:12px;color:var(--muted)">💰 '+fmt(evTotal)+'</span>'+
-          ''+ // publishStatus removed
-        '</div>'+
-      '</div>'+
-    '</div>';
-  }).join('');
-}
-
-function selectEventForPublish(fbKey){
-  selectedEventForPublish=events.find(function(e){return e.fbKey===fbKey;});
-  selectedPhotos=[];
-  renderPubEvents();
-  document.getElementById('pub-workspace').style.display='block';
-  renderPhotoGrid();
-  window.scrollTo({top:0,behavior:'smooth'});
-}
-
-// Photo upload (using base64 stored in Firebase - no Storage needed!)
-function uploadPhotos(input){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var files=Array.from(input.files);
-  if(!files.length)return;
-  var count=0;
-  files.forEach(function(file){
-    var reader=new FileReader();
-    reader.onload=function(e){
-      var photoData={
-        url:e.target.result,
-        name:file.name,
-        eventId:selectedEventForPublish.fbKey,
-        uploadedAt:Date.now(),
-        used:false
-      };
-      db.ref('photos').push(photoData,function(){
-        count++;
-        if(count===files.length){
-          toast(files.length+' фото загружено','ok');
-          loadPhotosForEvent(selectedEventForPublish.fbKey);
-        }
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadPhotosForEvent(eventId){
-  db.ref('photos').orderByChild('eventId').equalTo(eventId).once('value',function(snap){
-    var photos=[];
-    snap.forEach(function(c){photos.push(Object.assign({fbKey:c.key},c.val()));});
-    uploadedPhotos[eventId]=photos;
-    renderPhotoGrid();
-  });
-}
-
-
-
-function togglePhoto(fbKey){
-  var eventId=selectedEventForPublish.fbKey;
-  var photos=uploadedPhotos[eventId]||[];
-  var photo=photos.find(function(p){return p.fbKey===fbKey;});if(!photo)return;
-  var idx=selectedPhotos.findIndex(function(p){return p.fbKey===fbKey;});
-  if(idx>=0)selectedPhotos.splice(idx,1);
-  else selectedPhotos.push(photo);
-  renderPhotoGrid();
-  updatePreview();
-}
-
-function deletePhoto(fbKey){
-  if(!confirm('Удалить фото?'))return;
-  db.ref('photos/'+fbKey).remove();
-  var eventId=selectedEventForPublish.fbKey;
-  uploadedPhotos[eventId]=(uploadedPhotos[eventId]||[]).filter(function(p){return p.fbKey!==fbKey;});
-  selectedPhotos=selectedPhotos.filter(function(p){return p.fbKey!==fbKey;});
-  renderPhotoGrid();
-}
-
-// Language switcher
-function switchLang(lang,btn){
-  currentLang=lang;
-  document.querySelectorAll('.lang-btn').forEach(function(b){b.classList.remove('on');});
-  btn.classList.add('on');
-  ['ru','en','ko'].forEach(function(l){
-    var ta=document.getElementById('post-text-'+l);
-    if(ta)ta.style.display=l===lang?'block':'none';
-  });
-}
-
-// AI post generation
-function generatePost(){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var btn=document.getElementById('gen-btn');
-  btn.textContent='⏳ Генерирую...';btn.disabled=true;
-  var ev=selectedEventForPublish;
-  var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-  var total=evSales.reduce(function(a,s){return a+s.price;},0);
-  var prompt='Напиши пост для Telegram канала магазина Bardak Studio о прошедшем мероприятии. '+
-    'Мероприятие: "'+ev.name+'". '+
-    'Дата: '+ev.startDate+(ev.endDate!==ev.startDate?' — '+ev.endDate:'')+'. '+
-    (ev.location?'Место: '+ev.location+'. ':'')+
-    (ev.description?'Описание: '+ev.description+'. ':'')+
-    (total>0?'Выручка: '+fmt(total)+'. ':'')+
-    (ev.hashtags?'Хэштеги: '+ev.hashtags+'. ':'')+
-    'Напиши три версии поста: на русском, английском и корейском. '+
-    'Пиши живым дружелюбным языком, без шаблонных фраз. Каждую версию оберни в теги <ru>...</ru> <en>...</en> <ko>...</ko>. '+
-    'Добавь эмодзи. Текст не длиннее 300 символов каждый.';
-
-  fetch('https://api.anthropic.com/v1/messages',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({
-      model:'claude-sonnet-4-20250514',
-      max_tokens:1000,
-      messages:[{role:'user',content:prompt}]
-    })
-  }).then(function(r){return r.json();})
-  .then(function(data){
-    var text=data.content[0].text;
-    var ru=text.match(/<ru>([\s\S]*?)<\/ru>/);
-    var en=text.match(/<en>([\s\S]*?)<\/en>/);
-    var ko=text.match(/<ko>([\s\S]*?)<\/ko>/);
-    if(ru)document.getElementById('post-text-ru').value=ru[1].trim();
-    if(en)document.getElementById('post-text-en').value=en[1].trim();
-    if(ko)document.getElementById('post-text-ko').value=ko[1].trim();
-    updatePreview();
-    toast('Пост сгенерирован!','ok');
-  }).catch(function(e){
-    toast('Ошибка генерации','err');console.error(e);
-  }).finally(function(){
-    btn.textContent='✨ Сгенерировать через AI';btn.disabled=false;
-  });
-}
-
-// Preview
-function updatePreview(){
-  var lang=currentLang;
-  var text=document.getElementById('post-text-'+lang).value;
-  document.getElementById('preview-text').textContent=text||'Введите текст поста';
-  var photosHtml=selectedPhotos.map(function(p){
-    return '<img class="preview-photo" src="'+p.url+'">';
-  }).join('');
-  document.getElementById('preview-photos').innerHTML=photosHtml;
-}
-
-// Publish to Telegram
-function publishToTelegram(lang){
-  var token=settings.tgToken;
-  var channel=settings.tgChannel;
-  if(!token||!channel){toast('Укажите Bot Token и Channel ID в настройках','err');return;}
-  var text=document.getElementById('post-text-'+lang).value;
-  var ev=selectedEventForPublish;
-  if(!ev){toast('Выберите ивент','err');return;}
-  if(!text){toast('Введите текст поста','err');return;}
-
-  var btn=document.getElementById('pub-btn-ru');
-  if(btn){btn.textContent='⏳ Публикуем...';btn.disabled=true;}
-
-  // Check for duplicates
-  db.ref('posts').orderByChild('eventId').equalTo(ev.fbKey).once('value',function(snap){
-    var existing=[];
-    snap.forEach(function(c){existing.push(c.val());});
-    var alreadyPublished=existing.find(function(p){return p.status==='published'&&p.channel==='telegram'&&p.lang===lang;});
-    if(alreadyPublished){
-      toast('Этот пост уже был опубликован!','warn');
-      if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-      return;
-    }
-    doPublish(token,channel,text,lang,ev,btn);
-  });
-}
-
-function doPublish(token,channel,text,lang,ev,btn,photoIds){
-  var photos=selectedPhotos;
-  var apiBase='https://api.telegram.org/bot'+token;
-  var promise;
-
-  if(photos.length===0){
-    // Text only
-    promise=fetch(apiBase+'/sendMessage',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat_id:channel,text:text,parse_mode:'HTML'})
-    }).then(function(r){return r.json();});
-  } else if(photos.length===1){
-    // Single photo - send as multipart form
-    var b64=photos[0].url.split(',')[1];
-    var bin=atob(b64);
-    var arr=new Uint8Array(bin.length);
-    for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-    var blob=new Blob([arr],{type:'image/jpeg'});
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    fd.append('photo',blob,'photo.jpg');
-    fd.append('caption',text);
-    promise=fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-  } else {
-    // Album - send each photo separately then send text
-    var photoPromises=photos.slice(0,10).map(function(p){
-      var b64=p.url.split(',')[1];
-      var bin=atob(b64);
-      var arr=new Uint8Array(bin.length);
-      for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-      var blob=new Blob([arr],{type:'image/jpeg'});
-      var fd=new FormData();
-      fd.append('chat_id',channel);
-      fd.append('photo',blob,'photo.jpg');
-      return fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-    });
-    promise=Promise.all(photoPromises).then(function(results){
-      // Send caption as separate message
-      return fetch(apiBase+'/sendMessage',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({chat_id:channel,text:text})
-      }).then(function(r){return r.json();});
-    });
-  }
-
-  promise.then(function(result){
-    if(result.ok){
-      // Save to posts log
-      var postData={
-        eventId:ev.fbKey,eventName:ev.name,
-        text:text,lang:lang,
-        photoCount:photos.length,
-        photoIds:photoIds||'',
-        channel:'telegram',
-        status:'published',
-        publishedAt:Date.now(),
-        postUrl:'https://t.me/'+channel.replace('@','')
-      };
-      db.ref('posts').push(postData);
-      // Mark event as published
-      // publishStatus not updated — each shop manages their own posts
-      // Mark photos as used
-      photos.forEach(function(p){db.ref('photos/'+p.fbKey).update({used:true});});
-      toast('✅ Опубликовано в Telegram!','ok');
-      renderPubEvents();
-      renderPostLog();
-    } else {
-      var errMsg=result.description||'Неизвестная ошибка';
-      db.ref('posts').push({eventId:ev.fbKey,eventName:ev.name,channel:'telegram',status:'failed',error:errMsg,publishedAt:Date.now()});
-      toast('Ошибка: '+errMsg,'err');
-      renderPostLog();
-    }
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  }).catch(function(e){
-    toast('Ошибка сети','err');
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  });
-}
-
-function saveDraft(){
-  if(!selectedEventForPublish){toast('Выберите ивент','err');return;}
-  var ev=selectedEventForPublish;
-  var curUser=firebase.auth().currentUser;
-  var draftPublisher=curUser?(USER_NAMES[curUser.email]||curUser.email):'Неизвестно';
-  db.ref('posts').push({
-    eventId:ev.fbKey,eventName:ev.name,
-    textRu:document.getElementById('post-text-ru').value,
-    textEn:document.getElementById('post-text-en').value,
-    textKo:document.getElementById('post-text-ko').value,
-    photoCount:selectedPhotos.length,
-    channel:'telegram',
-    status:'draft',
-    publisher:draftPublisher,
-    createdAt:Date.now()
-  });
-  // publishStatus not updated on draft
-  toast('Черновик сохранён','ok');
-  renderPostLog();
-}
-
-// Post log
-function renderPostLog(){
-  db.ref('posts').orderByChild('publishedAt').limitToLast(30).once('value',function(snap){
-    posts=[];snap.forEach(function(c){posts.push(Object.assign({fbKey:c.key},c.val()));});
-    posts.reverse();
-    var el=document.getElementById('post-log');if(!el)return;
-    if(!posts.length){el.innerHTML='<div class="empty">Нет публикаций</div>';return;}
-    el.innerHTML=posts.map(function(p){
-      var t=p.publishedAt?new Date(p.publishedAt).toLocaleString('ru-RU'):'—';
-      var pubName=p.publisher||'';
-      var pubClass=pubName.indexOf('Bardak')>=0?'k':pubName.indexOf('Seal')>=0?'m':'';
-      return '<div class="post-log-row">'+
-        '<span class="status-badge '+p.status+'">'+p.status+'</span>'+
-        (pubName?'<span class="bdg '+pubClass+'" style="font-size:10px;padding:2px 8px">'+pubName.replace(' 🎨','').replace(' 🦭','')+'</span>':'')+
-        '<span style="font-weight:700;flex:1">'+p.eventName+'</span>'+
-        '<span class="bdg" style="background:#F1EFE8;color:#5F5E5A">'+p.channel+'</span>'+
-        '<span style="font-size:12px;color:var(--muted)">'+t+'</span>'+
-        (p.postUrl?'<a href="'+p.postUrl+'" target="_blank" class="btn sm" style="text-decoration:none">🔗</a>':'')+
-        (p.error?'<span style="font-size:11px;color:var(--danger)">'+p.error+'</span>':'')+
-      '</div>';
-    }).join('');
-  });
-}
-
-// Test Telegram
-function testTelegram(){
-  var token=document.getElementById('s-tg-token').value.trim();
-  var channel=document.getElementById('s-tg-channel').value.trim();
-  if(!token||!channel){toast('Заполните токен и ID канала','err');return;}
-  fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({chat_id:channel,text:'✅ Bardak Studio Bot подключён! Всё работает 🐱'})
-  }).then(function(r){return r.json();}).then(function(r){
-    if(r.ok)toast('✅ Тест прошёл!','ok');
-    else toast('Ошибка: '+r.description,'err');
-  }).catch(function(){toast('Ошибка сети','err');});
-}
-
-// Override startListeners to also load posts/settings
-var _origStartListeners=startListeners;
-startListeners=function(){
-  _origStartListeners();
-  loadSettings();
-  renderPostLog();
-  // Watch events changes to update publish tab
-  db.ref('events').on('value',function(){
-    renderPubEvents();
-  });
-};
-
-// Override goTab to load photos when switching to publish
-var _origGoTab=goTab;
-goTab=function(name,btn){
-  _origGoTab(name,btn);
-  if(name==='publish'){
-    renderPubEvents();
-    renderPostLog();
-    if(selectedEventForPublish)loadPhotosForEvent(selectedEventForPublish.fbKey);
-  }
-};
-
-</script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js">
-// ===== PUBLISH MODULE =====
-var selectedEventForPublish = null;
-var selectedPhotos = []; // [{url, name, id}]
-var uploadedPhotos = {}; // eventId -> [{url, name, id, used}]
-var posts = [];
-var settings = {tgToken:'8822476479:AAHb4B2Mu65cvWbaX_uDHuV4SsJMYNqhXrE', tgChannel:'-1003347726742', autoPublish:false, defaultLang:'ru'};
-var currentLang = 'ru';
-
-// Load settings from Firebase
-function loadSettings(){
-  db.ref('settings').once('value',function(snap){
-    if(snap.val()) Object.assign(settings, snap.val());
-    applySettings();
-  });
-}
-function applySettings(){
-  var tf=document.getElementById('s-tg-token');
-  var cf=document.getElementById('s-tg-channel');
-  var lf=document.getElementById('s-default-lang');
-  var bu=document.getElementById('s-backend-url');
-  var igf=document.getElementById('s-ig-token');
-  var igu=document.getElementById('s-ig-userid');
-  var imgf=document.getElementById('s-imgbb-key');
-  if(tf)tf.value=settings.tgToken||'';
-  if(cf)cf.value=settings.tgChannel||'';
-  if(lf)lf.value=settings.defaultLang||'ru';
-  if(bu)bu.value=BACKEND_URL;
-  if(igf&&settings.igToken)igf.value=settings.igToken;
-  if(igu&&settings.igUserId)igu.value=settings.igUserId;
-  if(imgf&&settings.imgbbKey)imgf.value=settings.imgbbKey;
-  updateToggleUI();
-}
-function saveSetting(key,inputId){
-  var val=document.getElementById(inputId).value.trim();
-  settings[key]=val;
-  db.ref('settings/'+key).set(val);
-  toast('Сохранено','ok');
-}
-function toggleAutoPublish(){
-  settings.autoPublish=!settings.autoPublish;
-  db.ref('settings/autoPublish').set(settings.autoPublish);
-  updateToggleUI();
-  toast(settings.autoPublish?'Автопубликация включена':'Черновики включены', settings.autoPublish?'ok':'warn');
-}
-function updateToggleUI(){
-  var btn=document.getElementById('toggle-auto');
-  var lbl=document.getElementById('toggle-auto-lbl');
-  if(!btn)return;
-  btn.className='toggle'+(settings.autoPublish?' on':'');
-  if(lbl)lbl.textContent=settings.autoPublish?'Вкл — автопубликация':'Выкл — черновики';
-}
-
-// Render events list in publish tab
-function renderPubEvents(){
-  var el=document.getElementById('pub-events-list');if(!el)return;
-  if(!events.length){el.innerHTML='<div class="empty">Нет ивентов — создайте их на вкладке «Ивенты»</div>';return;}
-  el.innerHTML=events.map(function(ev){
-    var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-    var evTotal=evSales.reduce(function(a,s){return a+s.price;},0);
-    var photos=uploadedPhotos[ev.fbKey]||[];
-    var today=new Date().toISOString().slice(0,10);
-    var isActive=ev.startDate<=today&&ev.endDate>=today;
-    var isPast=ev.endDate<today;
-    return '<div class="pub-event-card'+(selectedEventForPublish&&selectedEventForPublish.fbKey===ev.fbKey?' selected':'')+'" data-id="'+ev.fbKey+'" onclick="selectEventForPublish(this.dataset.id)">'+
-      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'+
-        '<div class="event-dot" style="background:'+(isActive?'var(--k)':isPast?'var(--muted)':'var(--gold)')+'"></div>'+
-        '<div style="flex:1">'+
-          '<div style="font-weight:700;font-size:15px">'+ev.name+'</div>'+
-          '<div style="font-size:12px;color:var(--muted)">'+ev.startDate+(ev.endDate!==ev.startDate?' → '+ev.endDate:'')+(ev.location?' • '+ev.location:'')+'</div>'+
-        '</div>'+
-        '<div style="display:flex;gap:8px;align-items:center">'+
-          '<span style="font-size:12px;color:var(--muted)">📸 '+photos.length+' фото</span>'+
-          '<span style="font-size:12px;color:var(--muted)">💰 '+fmt(evTotal)+'</span>'+
-          ''+ // publishStatus removed
-        '</div>'+
-      '</div>'+
-    '</div>';
-  }).join('');
-}
-
-function selectEventForPublish(fbKey){
-  selectedEventForPublish=events.find(function(e){return e.fbKey===fbKey;});
-  selectedPhotos=[];
-  renderPubEvents();
-  document.getElementById('pub-workspace').style.display='block';
-  renderPhotoGrid();
-  window.scrollTo({top:0,behavior:'smooth'});
-}
-
-// Photo upload (using base64 stored in Firebase - no Storage needed!)
-function uploadPhotos(input){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var files=Array.from(input.files);
-  if(!files.length)return;
-  var count=0;
-  files.forEach(function(file){
-    var reader=new FileReader();
-    reader.onload=function(e){
-      var photoData={
-        url:e.target.result,
-        name:file.name,
-        eventId:selectedEventForPublish.fbKey,
-        uploadedAt:Date.now(),
-        used:false
-      };
-      db.ref('photos').push(photoData,function(){
-        count++;
-        if(count===files.length){
-          toast(files.length+' фото загружено','ok');
-          loadPhotosForEvent(selectedEventForPublish.fbKey);
-        }
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadPhotosForEvent(eventId){
-  db.ref('photos').orderByChild('eventId').equalTo(eventId).once('value',function(snap){
-    var photos=[];
-    snap.forEach(function(c){photos.push(Object.assign({fbKey:c.key},c.val()));});
-    uploadedPhotos[eventId]=photos;
-    renderPhotoGrid();
-  });
-}
-
-
-
-function togglePhoto(fbKey){
-  var eventId=selectedEventForPublish.fbKey;
-  var photos=uploadedPhotos[eventId]||[];
-  var photo=photos.find(function(p){return p.fbKey===fbKey;});if(!photo)return;
-  var idx=selectedPhotos.findIndex(function(p){return p.fbKey===fbKey;});
-  if(idx>=0)selectedPhotos.splice(idx,1);
-  else selectedPhotos.push(photo);
-  renderPhotoGrid();
-  updatePreview();
-}
-
-function deletePhoto(fbKey){
-  if(!confirm('Удалить фото?'))return;
-  db.ref('photos/'+fbKey).remove();
-  var eventId=selectedEventForPublish.fbKey;
-  uploadedPhotos[eventId]=(uploadedPhotos[eventId]||[]).filter(function(p){return p.fbKey!==fbKey;});
-  selectedPhotos=selectedPhotos.filter(function(p){return p.fbKey!==fbKey;});
-  renderPhotoGrid();
-}
-
-// Language switcher
-function switchLang(lang,btn){
-  currentLang=lang;
-  document.querySelectorAll('.lang-btn').forEach(function(b){b.classList.remove('on');});
-  btn.classList.add('on');
-  ['ru','en','ko'].forEach(function(l){
-    var ta=document.getElementById('post-text-'+l);
-    if(ta)ta.style.display=l===lang?'block':'none';
-  });
-}
-
-// AI post generation
-function generatePost(){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var btn=document.getElementById('gen-btn');
-  btn.textContent='⏳ Генерирую...';btn.disabled=true;
-  var ev=selectedEventForPublish;
-  var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-  var total=evSales.reduce(function(a,s){return a+s.price;},0);
-  var prompt='Напиши пост для Telegram канала магазина Bardak Studio о прошедшем мероприятии. '+
-    'Мероприятие: "'+ev.name+'". '+
-    'Дата: '+ev.startDate+(ev.endDate!==ev.startDate?' — '+ev.endDate:'')+'. '+
-    (ev.location?'Место: '+ev.location+'. ':'')+
-    (ev.description?'Описание: '+ev.description+'. ':'')+
-    (total>0?'Выручка: '+fmt(total)+'. ':'')+
-    (ev.hashtags?'Хэштеги: '+ev.hashtags+'. ':'')+
-    'Напиши три версии поста: на русском, английском и корейском. '+
-    'Пиши живым дружелюбным языком, без шаблонных фраз. Каждую версию оберни в теги <ru>...</ru> <en>...</en> <ko>...</ko>. '+
-    'Добавь эмодзи. Текст не длиннее 300 символов каждый.';
-
-  fetch('https://api.anthropic.com/v1/messages',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({
-      model:'claude-sonnet-4-20250514',
-      max_tokens:1000,
-      messages:[{role:'user',content:prompt}]
-    })
-  }).then(function(r){return r.json();})
-  .then(function(data){
-    var text=data.content[0].text;
-    var ru=text.match(/<ru>([\s\S]*?)<\/ru>/);
-    var en=text.match(/<en>([\s\S]*?)<\/en>/);
-    var ko=text.match(/<ko>([\s\S]*?)<\/ko>/);
-    if(ru)document.getElementById('post-text-ru').value=ru[1].trim();
-    if(en)document.getElementById('post-text-en').value=en[1].trim();
-    if(ko)document.getElementById('post-text-ko').value=ko[1].trim();
-    updatePreview();
-    toast('Пост сгенерирован!','ok');
-  }).catch(function(e){
-    toast('Ошибка генерации','err');console.error(e);
-  }).finally(function(){
-    btn.textContent='✨ Сгенерировать через AI';btn.disabled=false;
-  });
-}
-
-// Preview
-function updatePreview(){
-  var lang=currentLang;
-  var text=document.getElementById('post-text-'+lang).value;
-  document.getElementById('preview-text').textContent=text||'Введите текст поста';
-  var photosHtml=selectedPhotos.map(function(p){
-    return '<img class="preview-photo" src="'+p.url+'">';
-  }).join('');
-  document.getElementById('preview-photos').innerHTML=photosHtml;
-}
-
-// Publish to Telegram
-function publishToTelegram(lang){
-  var token=settings.tgToken;
-  var channel=settings.tgChannel;
-  if(!token||!channel){toast('Укажите Bot Token и Channel ID в настройках','err');return;}
-  var text=document.getElementById('post-text-'+lang).value;
-  var ev=selectedEventForPublish;
-  if(!ev){toast('Выберите ивент','err');return;}
-  if(!text){toast('Введите текст поста','err');return;}
-
-  var btn=document.getElementById('pub-btn-ru');
-  if(btn){btn.textContent='⏳ Публикуем...';btn.disabled=true;}
-
-  // Check for duplicates
-  db.ref('posts').orderByChild('eventId').equalTo(ev.fbKey).once('value',function(snap){
-    var existing=[];
-    snap.forEach(function(c){existing.push(c.val());});
-    var alreadyPublished=existing.find(function(p){return p.status==='published'&&p.channel==='telegram'&&p.lang===lang;});
-    if(alreadyPublished){
-      toast('Этот пост уже был опубликован!','warn');
-      if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-      return;
-    }
-    doPublish(token,channel,text,lang,ev,btn);
-  });
-}
-
-function doPublish(token,channel,text,lang,ev,btn,photoIds){
-  var photos=selectedPhotos;
-  var apiBase='https://api.telegram.org/bot'+token;
-  var promise;
-
-  if(photos.length===0){
-    // Text only
-    promise=fetch(apiBase+'/sendMessage',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat_id:channel,text:text,parse_mode:'HTML'})
-    }).then(function(r){return r.json();});
-  } else if(photos.length===1){
-    // Single photo - send as multipart form
-    var b64=photos[0].url.split(',')[1];
-    var bin=atob(b64);
-    var arr=new Uint8Array(bin.length);
-    for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-    var blob=new Blob([arr],{type:'image/jpeg'});
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    fd.append('photo',blob,'photo.jpg');
-    fd.append('caption',text);
-    promise=fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-  } else {
-    // Album - send each photo separately then send text
-    var photoPromises=photos.slice(0,10).map(function(p){
-      var b64=p.url.split(',')[1];
-      var bin=atob(b64);
-      var arr=new Uint8Array(bin.length);
-      for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);
-      var blob=new Blob([arr],{type:'image/jpeg'});
-      var fd=new FormData();
-      fd.append('chat_id',channel);
-      fd.append('photo',blob,'photo.jpg');
-      return fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-    });
-    promise=Promise.all(photoPromises).then(function(results){
-      // Send caption as separate message
-      return fetch(apiBase+'/sendMessage',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({chat_id:channel,text:text})
-      }).then(function(r){return r.json();});
-    });
-  }
-
-  promise.then(function(result){
-    if(result.ok){
-      // Save to posts log
-      var postData={
-        eventId:ev.fbKey,eventName:ev.name,
-        text:text,lang:lang,
-        photoCount:photos.length,
-        photoIds:photoIds||'',
-        channel:'telegram',
-        status:'published',
-        publishedAt:Date.now(),
-        postUrl:'https://t.me/'+channel.replace('@','')
-      };
-      db.ref('posts').push(postData);
-      // Mark event as published
-      // publishStatus not updated — each shop manages their own posts
-      // Mark photos as used
-      photos.forEach(function(p){db.ref('photos/'+p.fbKey).update({used:true});});
-      toast('✅ Опубликовано в Telegram!','ok');
-      renderPubEvents();
-      renderPostLog();
-    } else {
-      var errMsg=result.description||'Неизвестная ошибка';
-      db.ref('posts').push({eventId:ev.fbKey,eventName:ev.name,channel:'telegram',status:'failed',error:errMsg,publishedAt:Date.now()});
-      toast('Ошибка: '+errMsg,'err');
-      renderPostLog();
-    }
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  }).catch(function(e){
-    toast('Ошибка сети','err');
-    if(btn){btn.textContent='📤 Telegram (рус)';btn.disabled=false;}
-  });
-}
-
-function saveDraft(){
-  if(!selectedEventForPublish){toast('Выберите ивент','err');return;}
-  var ev=selectedEventForPublish;
-  var curUser=firebase.auth().currentUser;
-  var draftPublisher=curUser?(USER_NAMES[curUser.email]||curUser.email):'Неизвестно';
-  db.ref('posts').push({
-    eventId:ev.fbKey,eventName:ev.name,
-    textRu:document.getElementById('post-text-ru').value,
-    textEn:document.getElementById('post-text-en').value,
-    textKo:document.getElementById('post-text-ko').value,
-    photoCount:selectedPhotos.length,
-    channel:'telegram',
-    status:'draft',
-    publisher:draftPublisher,
-    createdAt:Date.now()
-  });
-  // publishStatus not updated on draft
-  toast('Черновик сохранён','ok');
-  renderPostLog();
-}
-
-// Post log
-function renderPostLog(){
-  db.ref('posts').orderByChild('publishedAt').limitToLast(30).once('value',function(snap){
-    posts=[];snap.forEach(function(c){posts.push(Object.assign({fbKey:c.key},c.val()));});
-    posts.reverse();
-    var el=document.getElementById('post-log');if(!el)return;
-    if(!posts.length){el.innerHTML='<div class="empty">Нет публикаций</div>';return;}
-    el.innerHTML=posts.map(function(p){
-      var t=p.publishedAt?new Date(p.publishedAt).toLocaleString('ru-RU'):'—';
-      var pubName=p.publisher||'';
-      var pubClass=pubName.indexOf('Bardak')>=0?'k':pubName.indexOf('Seal')>=0?'m':'';
-      return '<div class="post-log-row">'+
-        '<span class="status-badge '+p.status+'">'+p.status+'</span>'+
-        (pubName?'<span class="bdg '+pubClass+'" style="font-size:10px;padding:2px 8px">'+pubName.replace(' 🎨','').replace(' 🦭','')+'</span>':'')+
-        '<span style="font-weight:700;flex:1">'+p.eventName+'</span>'+
-        '<span class="bdg" style="background:#F1EFE8;color:#5F5E5A">'+p.channel+'</span>'+
-        '<span style="font-size:12px;color:var(--muted)">'+t+'</span>'+
-        (p.postUrl?'<a href="'+p.postUrl+'" target="_blank" class="btn sm" style="text-decoration:none">🔗</a>':'')+
-        (p.error?'<span style="font-size:11px;color:var(--danger)">'+p.error+'</span>':'')+
-      '</div>';
-    }).join('');
-  });
-}
-
-// Test Telegram
-function testTelegram(){
-  var token=document.getElementById('s-tg-token').value.trim();
-  var channel=document.getElementById('s-tg-channel').value.trim();
-  if(!token||!channel){toast('Заполните токен и ID канала','err');return;}
-  fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({chat_id:channel,text:'✅ Bardak Studio Bot подключён! Всё работает 🐱'})
-  }).then(function(r){return r.json();}).then(function(r){
-    if(r.ok)toast('✅ Тест прошёл!','ok');
-    else toast('Ошибка: '+r.description,'err');
-  }).catch(function(){toast('Ошибка сети','err');});
-}
-
-// Override startListeners to also load posts/settings
-var _origStartListeners=startListeners;
-startListeners=function(){
-  _origStartListeners();
-  loadSettings();
-  renderPostLog();
-  // Watch events changes to update publish tab
-  db.ref('events').on('value',function(){
-    renderPubEvents();
-  });
-};
-
-// Override goTab to load photos when switching to publish
-var _origGoTab=goTab;
-goTab=function(name,btn){
-  _origGoTab(name,btn);
-  if(name==='publish'){
-    renderPubEvents();
-    renderPostLog();
-    if(selectedEventForPublish)loadPhotosForEvent(selectedEventForPublish.fbKey);
-  }
-};
-
-</script>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/quagga@0.12.1/dist/quagga.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -2775,6 +750,43 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
     </div>
   </div>
 
+  <div class="settings-section" id="etsy-section">
+    <h3>🧡 Etsy — <span id="etsy-shop-title">мой магазин</span></h3>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
+      Каждый магазин подключает свой Etsy сам, под своим логином. Ключи и доступ хранятся только на сервере,
+      другой магазин их не видит.
+    </div>
+    <div class="setting-row">
+      <span class="setting-lbl">Статус</span>
+      <span id="etsy-status" style="font-size:13px;color:var(--muted)">—</span>
+      <button class="btn sm" onclick="etsyRefreshStatus()">🔍 Проверить</button>
+    </div>
+    <div class="setting-row">
+      <span class="setting-lbl">Keystring</span>
+      <input class="setting-input" id="s-etsy-key" placeholder="etsy.com/developers → Your apps → Keystring">
+    </div>
+    <div class="setting-row">
+      <span class="setting-lbl">Shared secret</span>
+      <input class="setting-input" id="s-etsy-secret" type="password" placeholder="Shared secret">
+      <button class="btn sm grn" onclick="etsySaveKeys()">Сохранить ключи</button>
+    </div>
+    <div class="setting-row">
+      <span class="setting-lbl">Callback URL</span>
+      <input class="setting-input" id="s-etsy-callback" readonly onclick="this.select()">
+    </div>
+    <div class="setting-row">
+      <span class="setting-lbl">Магазин</span>
+      <button class="btn sm" id="etsy-connect-btn" onclick="etsyConnect()" style="background:#F1641E;color:#fff;border:none">Подключить Etsy</button>
+      <button class="btn sm" id="etsy-sync-btn" onclick="etsySync()">🔄 Загрузить заказы</button>
+      <button class="btn sm" id="etsy-disconnect-btn" onclick="etsyDisconnect()">Отключить</button>
+    </div>
+    <div style="font-size:12px;color:var(--muted);margin-top:8px;padding:8px;background:#F7F5F0;border-radius:8px">
+      Как настроить: 1) на etsy.com/developers создайте приложение; 2) в его настройках добавьте Callback URL отсюда;
+      3) вставьте Keystring и Shared secret и нажмите «Сохранить ключи»; 4) «Подключить Etsy».<br>
+      Чтобы проданное на Etsy списывалось со склада, в объявлении на Etsy укажите <b>SKU = ID товара</b> из каталога (например P004).
+    </div>
+  </div>
+
   <div class="settings-section">
     <h3>🎨 Bardak Studio Bot</h3>
     <div class="setting-row">
@@ -2946,6 +958,12 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
 <div id="pg-orders" class="pg">
   <div class="stats" id="orders-stats"></div>
 
+  <div style="display:flex;gap:8px;margin-bottom:.75rem;align-items:center;flex-wrap:wrap">
+    <button class="btn sm" id="orders-batch-print" onclick="openLabelBatch()" title="Наклейки и накладные для всех заказов «Готов к отправке» (с учётом фильтров магазина и источника)">📦 Печать: готовы к отправке</button>
+    <button class="btn sm" id="orders-etsy-sync" onclick="etsySync()" style="background:#F1641E;color:#fff;border:none">🔄 Etsy: загрузить заказы</button>
+    <span id="orders-etsy-info" style="font-size:12px;color:var(--muted)"></span>
+  </div>
+
   <!-- Filters -->
   <div style="display:flex;gap:8px;margin-bottom:1rem;flex-wrap:wrap;align-items:center">
     <span style="font-size:12px;font-weight:700;color:var(--muted)">Статус:</span>
@@ -2960,6 +978,12 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
       <button class="btn sm bdg m" id="of-sealmary" onclick="filterOrdersShop('sealmary')">SealMary</button>
       <button class="btn sm" id="of-shop-all" onclick="filterOrdersShop('all')" style="background:var(--bg)">Все магазины</button>
     </div>
+  </div>
+  <div style="display:flex;gap:8px;margin:-.5rem 0 1rem;flex-wrap:wrap;align-items:center">
+    <span style="font-size:12px;font-weight:700;color:var(--muted)">Откуда:</span>
+    <button class="btn sm" id="of-src-all" onclick="filterOrdersSource('all')" style="background:var(--bg)">Все</button>
+    <button class="btn sm" id="of-src-site" onclick="filterOrdersSource('site')" style="background:#EEF2F7;color:#334155;border-color:#94A3B8">🌐 Сайт</button>
+    <button class="btn sm" id="of-src-etsy" onclick="filterOrdersSource('etsy')" style="background:#F1641E;color:#fff;border-color:#F1641E">Etsy</button>
   </div>
 
   <div id="orders-list"><div class="empty">Нет заказов</div></div>
@@ -3917,7 +1941,7 @@ var selectedEventForPublish = null;
 var selectedPhotos = []; // [{url, name, id}]
 var uploadedPhotos = {}; // eventId -> [{url, name, id, used}]
 var posts = [];
-var settings = {tgToken:'8822476479:AAHb4B2Mu65cvWbaX_uDHuV4SsJMYNqhXrE', tgChannel:'-1003347726742', autoPublish:false, defaultLang:'ru'};
+var settings = {tgToken:'', tgChannel:'-1003347726742', autoPublish:false, defaultLang:'ru'};
 var currentLang = 'ru';
 
 // Load settings from Firebase
@@ -3990,15 +2014,6 @@ function renderPubEvents(){
       '</div>'+
     '</div>';
   }).join('');
-}
-
-function selectEventForPublish(fbKey){
-  selectedEventForPublish=events.find(function(e){return e.fbKey===fbKey;});
-  selectedPhotos=[];
-  renderPubEvents();
-  document.getElementById('pub-workspace').style.display='block';
-  renderPhotoGrid();
-  window.scrollTo({top:0,behavior:'smooth'});
 }
 
 // Photo upload (using base64 stored in Firebase - no Storage needed!)
@@ -4095,51 +2110,6 @@ function switchLang(lang,btn){
 }
 
 // AI post generation
-function generatePost(){
-  if(!selectedEventForPublish){toast('Сначала выберите ивент','err');return;}
-  var btn=document.getElementById('gen-btn');
-  btn.textContent='⏳ Генерирую...';btn.disabled=true;
-  var ev=selectedEventForPublish;
-  var evSales=sales.filter(function(s){return s.eventId===ev.fbKey;});
-  var total=evSales.reduce(function(a,s){return a+s.price;},0);
-  var prompt='Напиши пост для Telegram канала магазина Bardak Studio о прошедшем мероприятии. '+
-    'Мероприятие: "'+ev.name+'". '+
-    'Дата: '+ev.startDate+(ev.endDate!==ev.startDate?' — '+ev.endDate:'')+'. '+
-    (ev.location?'Место: '+ev.location+'. ':'')+
-    (ev.description?'Описание: '+ev.description+'. ':'')+
-    (total>0?'Выручка: '+fmt(total)+'. ':'')+
-    (ev.hashtags?'Хэштеги: '+ev.hashtags+'. ':'')+
-    'Напиши три версии поста: на русском, английском и корейском. '+
-    'Пиши живым дружелюбным языком, без шаблонных фраз. Каждую версию оберни в теги <ru>...</ru> <en>...</en> <ko>...</ko>. '+
-    'Добавь эмодзи. Текст не длиннее 300 символов каждый.';
-
-  fetch('https://api.anthropic.com/v1/messages',{
-    method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({
-      model:'claude-sonnet-4-20250514',
-      max_tokens:1000,
-      messages:[{role:'user',content:prompt}]
-    })
-  }).then(function(r){return r.json();})
-  .then(function(data){
-    var text=data.content[0].text;
-    var ru=text.match(/<ru>([\s\S]*?)<\/ru>/);
-    var en=text.match(/<en>([\s\S]*?)<\/en>/);
-    var ko=text.match(/<ko>([\s\S]*?)<\/ko>/);
-    if(ru)document.getElementById('post-text-ru').value=ru[1].trim();
-    if(en)document.getElementById('post-text-en').value=en[1].trim();
-    if(ko)document.getElementById('post-text-ko').value=ko[1].trim();
-    updatePreview();
-    toast('Пост сгенерирован!','ok');
-  }).catch(function(e){
-    toast('Ошибка генерации','err');console.error(e);
-  }).finally(function(){
-    btn.textContent='✨ Сгенерировать через AI';btn.disabled=false;
-  });
-}
-
-// Preview
 function updatePreview(){
   var lang=currentLang;
   var text=document.getElementById('post-text-'+lang).value;
@@ -4185,178 +2155,6 @@ function publishToTelegram(lang){
 }
 
 function doPublish(token,channel,text,lang,ev,btn,photoIds){
-  var photos=selectedPhotos;
-  var apiBase='https://api.telegram.org/bot'+token;
-  var promise;
-
-  function b64toBlob(dataUrl,i){
-    var b64=dataUrl.split(',')[1];
-    var bin=atob(b64);
-    var arr=new Uint8Array(bin.length);
-    for(var j=0;j<bin.length;j++)arr[j]=bin.charCodeAt(j);
-    return new Blob([arr],{type:'image/jpeg'});
-  }
-
-  if(photos.length===0){
-    // Text only
-    promise=fetch(apiBase+'/sendMessage',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat_id:channel,text:text})
-    }).then(function(r){return r.json();});
-
-  } else if(photos.length===1){
-    // Single photo with caption
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    fd.append('photo',b64toBlob(photos[0].url),'photo.jpg');
-    fd.append('caption',text);
-    promise=fetch(apiBase+'/sendPhoto',{method:'POST',body:fd}).then(function(r){return r.json();});
-
-  } else {
-    // Album via sendMediaGroup — caption only on first photo
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    var mediaArr=[];
-    photos.slice(0,10).forEach(function(p,i){
-      var fieldName='photo'+i;
-      fd.append(fieldName,b64toBlob(p.url,i),fieldName+'.jpg');
-      var mediaObj={type:'photo',media:'attach://'+fieldName};
-      if(i===0){
-        mediaObj.caption=text;
-        mediaObj.parse_mode='HTML';
-      }
-      mediaArr.push(mediaObj);
-    });
-    fd.append('media',JSON.stringify(mediaArr));
-    promise=fetch(apiBase+'/sendMediaGroup',{method:'POST',body:fd}).then(function(r){return r.json();});
-  }
-
-  promise.then(function(result){
-    var ok=Array.isArray(result)?result[0].ok:result.ok;
-    if(ok){
-      var postData={
-        eventId:ev.fbKey,eventName:ev.name,
-        text:text,lang:lang,
-        photoCount:photos.length,
-        photoIds:photoIds||'',
-        channel:'telegram',
-        status:'published',
-        publishedAt:Date.now(),
-        postUrl:'https://t.me/'+channel.replace('@','')
-      };
-      db.ref('posts').push(postData);
-      // publishStatus not updated — each shop manages their own posts
-      photos.forEach(function(p){db.ref('photos/'+p.fbKey).update({used:true});});
-      toast('Опубликовано в Telegram!','ok');
-      renderPubEvents();
-      renderPostLog();
-    } else {
-      var errMsg=(Array.isArray(result)?result[0].description:result.description)||'Неизвестная ошибка';
-      db.ref('posts').push({eventId:ev.fbKey,eventName:ev.name,channel:'telegram',status:'failed',error:errMsg,publishedAt:Date.now()});
-      toast('Ошибка: '+errMsg,'err');
-      renderPostLog();
-    }
-    if(btn){btn.textContent='Telegram (рус)';btn.disabled=false;}
-  }).catch(function(e){
-    toast('Ошибка сети: '+e.message,'err');
-    if(btn){btn.textContent='Telegram (рус)';btn.disabled=false;}
-  });
-}function doPublish(token,channel,text,lang,ev,btn,photoIds){
-  var photos=selectedPhotos;
-  var apiBase='https://api.telegram.org/bot'+token;
-  var promise;
-
-  function b64toBlob(dataUrl){
-    var b64=dataUrl.split(',')[1];
-    var bin=atob(b64);
-    var arr=new Uint8Array(bin.length);
-    for(var j=0;j<bin.length;j++)arr[j]=bin.charCodeAt(j);
-    return new Blob([arr],{type:'image/jpeg'});
-  }
-
-  function saveResult(ok, errMsg){
-    if(ok){
-      var currentUser=firebase.auth().currentUser;
-      var publisher=currentUser?(USER_NAMES[currentUser.email]||currentUser.email):'Неизвестно';
-      db.ref('posts').push({
-        eventId:ev.fbKey,eventName:ev.name,
-        text:text,lang:lang,
-        photoCount:photos.length,
-        photoIds:photoIds||'',
-        channel:'telegram',status:'published',
-        publisher:publisher,
-        publishedAt:Date.now(),
-        postUrl:'https://t.me/'+channel.replace('@','')
-      });
-      // publishStatus not updated — each shop manages their own posts
-      photos.forEach(function(p){db.ref('photos/'+p.fbKey).update({used:true});});
-      toast('Опубликовано в Telegram!','ok');
-      renderPubEvents();renderPostLog();
-    } else {
-      db.ref('posts').push({eventId:ev.fbKey,eventName:ev.name,channel:'telegram',status:'failed',error:errMsg||'error',publishedAt:Date.now()});
-      toast('Ошибка: '+(errMsg||'неизвестная'),'err');
-      renderPostLog();
-    }
-    if(btn){btn.textContent='Telegram (рус)';btn.disabled=false;}
-  }
-
-  if(photos.length===0){
-    // Text only
-    fetch(apiBase+'/sendMessage',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat_id:channel,text:text})
-    }).then(function(r){return r.json();}).then(function(r){
-      saveResult(r.ok, r.description);
-    }).catch(function(e){saveResult(false,e.message);});
-
-  } else if(photos.length===1){
-    // Single photo with caption
-    var blob=b64toBlob(photos[0].url);
-    console.log('Photo blob size:',blob.size,'bytes');
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    fd.append('photo',blob,'photo.jpg');
-    fd.append('caption',text);
-    fetch(apiBase+'/sendPhoto',{method:'POST',body:fd})
-      .then(function(r){return r.json();})
-      .then(function(r){
-        console.log('sendPhoto result:',JSON.stringify(r));
-        saveResult(r.ok,r.description);
-      })
-      .catch(function(e){saveResult(false,e.message);});
-
-  } else {
-    // Album: sendMediaGroup with caption on first photo
-    // All files must be in same FormData with attach:// references
-    var fd=new FormData();
-    fd.append('chat_id',channel);
-    var mediaArr=[];
-    photos.slice(0,10).forEach(function(p,i){
-      var fname='file'+i;
-      var blob=b64toBlob(p.url);
-      console.log('Photo',i,'size:',blob.size,'bytes');
-      fd.append(fname, blob, fname+'.jpg');
-      var m={type:'photo', media:'attach://'+fname};
-      if(i===0){m.caption=text;}
-      mediaArr.push(m);
-    });
-    fd.append('media', JSON.stringify(mediaArr));
-    console.log('Sending album with',mediaArr.length,'photos');
-    fetch(apiBase+'/sendMediaGroup',{method:'POST',body:fd})
-      .then(function(r){return r.json();})
-      .then(function(r){
-        console.log('sendMediaGroup result:',JSON.stringify(r));
-        var ok=Array.isArray(r)? r[0].ok : r.ok;
-        var desc=Array.isArray(r)? r[0].description : r.description;
-        saveResult(ok, desc);
-      })
-      .catch(function(e){
-        console.error('sendMediaGroup error:',e);
-        saveResult(false,e.message);
-      });
-  }
-}function doPublish(token,channel,text,lang,ev,btn,photoIds){
   var photos=selectedPhotos;
   var apiBase='https://api.telegram.org/bot'+token;
   var promise;
@@ -4605,6 +2403,17 @@ function generatePost(){
 // ===== BACKEND INTEGRATION =====
 var BACKEND_URL = localStorage.getItem('backendUrl') || 'https://web-production-b56583.up.railway.app';
 
+// All backend calls (except /health) must carry the Firebase login token,
+// otherwise the backend answers 401/403.
+function backendFetch(path, opts){
+  opts = opts || {};
+  var u = firebase.auth().currentUser;
+  return (u ? u.getIdToken() : Promise.resolve('')).then(function(t){
+    opts.headers = Object.assign({}, opts.headers || {}, t ? {'Authorization':'Bearer '+t} : {});
+    return fetch(BACKEND_URL+path, opts);
+  });
+}
+
 function saveBackendUrl(){
   var url = document.getElementById('s-backend-url').value.trim().replace(/\/+$/,'');
   if(!url) return;
@@ -4629,7 +2438,7 @@ function checkBackend(){
 }
 
 function testBot(botKey){
-  fetch(BACKEND_URL+'/test', {
+  backendFetch('/test', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({bot: botKey})
@@ -4658,7 +2467,7 @@ function publishViaBackend(botKey){
 
   var photoData = selectedPhotos.map(function(p){return p.url;});
 
-  fetch(BACKEND_URL+'/publish', {
+  backendFetch('/publish', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -4740,7 +2549,7 @@ function getIgUserId(account){
   if(!tokenEl || !tokenEl.value.trim()){toast('Сначала вставьте токен','err');return;}
   var resultEl = document.getElementById('ig-check-result');
   if(resultEl) resultEl.textContent = 'Получаю ID...';
-  fetch(BACKEND_URL+'/ig/profile',{
+  backendFetch('/ig/profile',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({token:tokenEl.value.trim()})
@@ -4768,7 +2577,7 @@ function checkIgProfile(){
   if(!token){toast('Вставьте токен в поле Access Token','err');return;}
   var resultEl = document.getElementById('ig-check-result');
   if(resultEl){resultEl.textContent='Проверяю...';resultEl.style.color='var(--muted)';}
-  fetch(BACKEND_URL+'/ig/profile',{
+  backendFetch('/ig/profile',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({token:token})
@@ -4815,7 +2624,7 @@ function publishViaInstagram(account){
 
   var igToken = account==='bardak'?settings.igToken:settings.smIgToken;
   var igUserId = account==='bardak'?settings.igUserId:settings.smIgUserId;
-  fetch(BACKEND_URL+'/publish/instagram',{
+  backendFetch('/publish/instagram',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({account:account, text:text, photos:photoData, token:igToken, user_id:igUserId})
@@ -5467,11 +3276,14 @@ function renderOrdersStats(){
   var ready = orders.filter(function(o){ return o.status==='ready'; }).length;
   var awaiting = orders.filter(function(o){ return o.status==='new' || o.status==='awaiting'; }).length;
   var confirmed = orders.filter(function(o){ return o.status==='confirmed'; }).length;
+  var fromSite = orders.filter(function(o){ return orderSource(o)==='site'; }).length;
+  var fromEtsy = total - fromSite;
   el.innerHTML =
     '<div class="stat"><div class="slbl">Всего заказов</div><div class="sval">'+total+'</div></div>'+
     '<div class="stat"><div class="slbl">⏳ Новые / Ожид. оплаты</div><div class="sval" style="color:var(--danger)">'+awaiting+'</div></div>'+
     '<div class="stat"><div class="slbl">✅ Подтверждено</div><div class="sval g">'+confirmed+'</div></div>'+
-    '<div class="stat"><div class="slbl">⚡ В работе</div><div class="sval" style="color:#185FA5">'+processing+'</div></div>';
+    '<div class="stat"><div class="slbl">⚡ В работе</div><div class="sval" style="color:#185FA5">'+processing+'</div></div>'+
+    '<div class="stat"><div class="slbl">Откуда</div><div class="sval" style="font-size:1rem">🌐 '+fromSite+' · <span style="color:#F1641E">Etsy '+fromEtsy+'</span></div></div>';
 }
 
 function filterOrders(status){
@@ -5497,6 +3309,7 @@ function filterOrdersShop(shop){
 function getFilteredOrders(){
   return orders.filter(function(o){
     if(orderShopFilter!=='all' && o.shop!==orderShopFilter) return false;
+    if(orderSourceFilter!=='all' && orderSource(o)!==orderSourceFilter) return false;
     if(orderFilter==='all') return true;
     // 'new' orders appear in both 'new' and 'awaiting' filters
     if(orderFilter==='new') return o.status==='new';
@@ -5527,7 +3340,35 @@ function deleteOrder(fbKey){
   toast('Заказ удалён');
 }
 
+// Where the order came from. Old orders have no `source`: they are from the website form.
+var ORDER_SOURCES = {
+  site: {label:'🌐 Сайт', style:'background:#EEF2F7;color:#334155'},
+  etsy: {label:'Etsy',    style:'background:#F1641E;color:#fff'}
+};
+function orderSource(o){ return o.source==='etsy' ? 'etsy' : 'site'; }
+function orderSourceBadge(o){
+  var src = ORDER_SOURCES[orderSource(o)];
+  return '<span class="bdg" style="'+src.style+';font-size:10px">'+src.label+'</span>';
+}
+var orderSourceFilter = 'all';
+function filterOrdersSource(src){
+  orderSourceFilter = src;
+  ['all','site','etsy'].forEach(function(s){
+    var el = document.getElementById('of-src-'+s);
+    if(el) el.style.opacity = s===src ? '1' : '0.45';
+  });
+  renderOrders();
+}
+
+// Order fields come from the public order form and from Etsy: escape before innerHTML
+function escHtml(v){
+  return String(v==null?'':v).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
 function renderOrders(){
+  updateBatchButton();
   var list = getFilteredOrders();
   var el = document.getElementById('orders-list');
   if(!el) return;
@@ -5537,12 +3378,13 @@ function renderOrders(){
   list.forEach(function(o, idx){
     var status = o.status||'new';
     var statusInfo = ORDER_STATUSES[status]||ORDER_STATUSES.new;
-    var shopBadge = o.shop==='bardak'?
+    var shopBadge = (o.shop==='bardak'?
       '<span class="bdg k" style="font-size:10px">Bardak Studio</span>':
-      '<span class="bdg m" style="font-size:10px">SealMary</span>';
+      '<span class="bdg m" style="font-size:10px">SealMary</span>')+
+      orderSourceBadge(o);
     var typeBadge = o.orderType==='preorder'?
       '<span class="bdg" style="background:var(--ml);color:var(--m2);font-size:10px">📋 Предзаказ</span>':'';
-    var orderNum = '#'+(o.orderNum||String(o.ts||idx).slice(-4));
+    var orderNum = '#'+escHtml(o.orderNum||String(o.ts||idx).slice(-4));
     var date = o.ts ? new Date(o.ts).toLocaleDateString('ru-RU') : '—';
     var time = o.ts ? new Date(o.ts).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}) : '';
 
@@ -5552,21 +3394,22 @@ function renderOrders(){
     card.innerHTML =
       '<div class="order-hd">'+
         '<span class="order-num">'+orderNum+'</span>'+
-        '<span class="order-name">'+o.name+'</span>'+
+        '<span class="order-name">'+escHtml(o.name)+'</span>'+
         shopBadge+typeBadge+
         '<span class="order-status '+status+'">'+statusInfo.label+'</span>'+
         '<span style="font-size:12px;color:var(--muted);margin-left:auto">'+date+' '+time+'</span>'+
       '</div>'+
       '<div class="order-info">'+
-        '<div><div class="order-field">Телефон</div><div class="order-val"><a href="tel:'+o.phone+'" style="color:var(--k);text-decoration:none">'+o.phone+'</a></div></div>'+
-        (o.email?'<div><div class="order-field">Email</div><div class="order-val"><a href="mailto:'+o.email+'" style="color:var(--k);text-decoration:none">'+o.email+'</a></div></div>':'')+
-        (o.address?'<div><div class="order-field">Адрес</div><div class="order-val">'+o.address+'</div></div>':'')+
-        (o.comment?'<div><div class="order-field">Комментарий</div><div class="order-val">'+o.comment+'</div></div>':'')+
+        (o.phone?'<div><div class="order-field">Телефон</div><div class="order-val"><a href="tel:'+escHtml(o.phone)+'" style="color:var(--k);text-decoration:none">'+escHtml(o.phone)+'</a></div></div>':'')+
+        (o.email?'<div><div class="order-field">Email</div><div class="order-val"><a href="mailto:'+escHtml(o.email)+'" style="color:var(--k);text-decoration:none">'+escHtml(o.email)+'</a></div></div>':'')+
+        (o.address?'<div><div class="order-field">Адрес</div><div class="order-val">'+escHtml(o.address)+'</div></div>':'')+
+        (o.comment?'<div><div class="order-field">Комментарий</div><div class="order-val">'+escHtml(o.comment)+'</div></div>':'')+
+        (o.etsyUrl?'<div><div class="order-field">Etsy</div><div class="order-val"><a href="'+escHtml(o.etsyUrl)+'" target="_blank" rel="noopener" style="color:var(--k)">Открыть заказ ↗</a></div></div>':'')+
       '</div>'+
       '<div class="order-items">'+
         '<div class="order-field" style="margin-bottom:4px">Товар</div>'+
-        '<div style="font-weight:600">'+o.product+'</div>'+
-        (o.total?'<div style="font-family:Unbounded,sans-serif;font-size:.9rem;font-weight:700;color:var(--k);margin-top:4px">'+fmt(o.total)+'</div>':'')+
+        '<div style="font-weight:600">'+escHtml(o.product)+'</div>'+
+        (o.totalText||o.total?'<div style="font-family:Unbounded,sans-serif;font-size:.9rem;font-weight:700;color:var(--k);margin-top:4px">'+(o.totalText?escHtml(o.totalText):fmt(o.total))+'</div>':'')+
       '</div>'+
       '<div class="order-actions">'+
         '<div class="status-flow">'+
@@ -5574,7 +3417,7 @@ function renderOrders(){
             return '<button class="status-btn'+(status===s?' active':'')+'" data-status="'+s+'">'+ORDER_STATUSES[s].label+'</button>';
           }).join('')+
         '</div>'+
-        '<button class="btn sm" style="margin-left:auto" data-print="true">🖨 Конверт</button>'+
+        '<button class="btn sm" style="margin-left:auto" data-print="true">🖨 Наклейка / накладная</button>'+
         '<button class="del-btn">✕</button>'+
       '</div>';
 
@@ -5601,6 +3444,105 @@ var _origGoTab3 = goTab;
 goTab = function(name, btn){
   _origGoTab3(name, btn);
   if(name==='orders'){ renderOrders(); renderOrdersStats(); }
+};
+
+
+// ===== ETSY =====
+// Each logged-in user manages only their own shop's Etsy connection;
+// the backend decides which shop from the login.
+var etsyState = null;
+var etsyLastAutoSync = 0;
+
+function etsyShowStatus(d){
+  etsyState = d;
+  var st = document.getElementById('etsy-status');
+  var title = document.getElementById('etsy-shop-title');
+  var cb = document.getElementById('s-etsy-callback');
+  var info = document.getElementById('orders-etsy-info');
+  if(title) title.textContent = d.shop==='sealmary' ? 'SealMary' : 'Bardak Studio';
+  if(cb) cb.value = d.redirect_uri || '';
+  var txt;
+  if(!d.server_ready) txt = '⚠️ Сервер ещё не настроен (нет FIREBASE_SERVICE_ACCOUNT)';
+  else if(d.connected) txt = '✅ Подключён'+(d.shop_name?': '+d.shop_name:'')+(d.last_sync?' · синхронизация '+new Date(d.last_sync).toLocaleString('ru-RU'):'');
+  else if(d.has_keys) txt = '🔑 Ключи сохранены ('+d.keystring_hint+'), осталось подключить';
+  else txt = 'Не подключён';
+  if(st) st.textContent = txt;
+  if(info) info.textContent = d.connected ? txt : 'Etsy не подключён — см. ⚙️ Настройки';
+  var show = function(id, on){ var el=document.getElementById(id); if(el) el.style.display = on?'':'none'; };
+  show('etsy-sync-btn', d.connected);
+  show('etsy-disconnect-btn', d.connected);
+  show('orders-etsy-sync', d.connected);
+  var cbtn = document.getElementById('etsy-connect-btn');
+  if(cbtn) cbtn.textContent = d.connected ? 'Переподключить' : 'Подключить Etsy';
+}
+
+function etsyRefreshStatus(){
+  return backendFetch('/etsy/status').then(function(r){return r.json();})
+    .then(function(d){ if(d.ok) etsyShowStatus(d); else toast(d.error||'Etsy: ошибка','err'); return d; })
+    .catch(function(){ var st=document.getElementById('etsy-status'); if(st) st.textContent='Сервер недоступен'; });
+}
+
+function etsySaveKeys(){
+  var key = document.getElementById('s-etsy-key').value.trim();
+  var secret = document.getElementById('s-etsy-secret').value.trim();
+  if(!key || !secret){ toast('Нужны Keystring и Shared secret','err'); return; }
+  backendFetch('/etsy/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keystring:key,secret:secret})})
+    .then(function(r){return r.json();})
+    .then(function(d){
+      if(!d.ok){ toast(d.error||'Ошибка','err'); return; }
+      document.getElementById('s-etsy-key').value=''; document.getElementById('s-etsy-secret').value='';
+      toast('Ключи Etsy сохранены','ok'); etsyRefreshStatus();
+    }).catch(function(e){ toast('Ошибка сети: '+e.message,'err'); });
+}
+
+function etsyConnect(){
+  var back = location.href.split('?')[0].split('#')[0];
+  backendFetch('/etsy/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({return_to:back})})
+    .then(function(r){return r.json();})
+    .then(function(d){ if(d.ok && d.url) location.href = d.url; else toast(d.error||'Ошибка','err'); })
+    .catch(function(e){ toast('Ошибка сети: '+e.message,'err'); });
+}
+
+function etsyDisconnect(){
+  if(!confirm('Отключить Etsy от этого магазина?')) return;
+  backendFetch('/etsy/disconnect',{method:'POST'}).then(function(r){return r.json();})
+    .then(function(d){ toast(d.ok?'Etsy отключён':(d.error||'Ошибка'), d.ok?'ok':'err'); etsyRefreshStatus(); });
+}
+
+function etsySync(silent){
+  var btns = ['etsy-sync-btn','orders-etsy-sync'].map(function(id){return document.getElementById(id);}).filter(Boolean);
+  btns.forEach(function(b){ b.disabled=true; b._t=b.textContent; b.textContent='⏳ Загружаю...'; });
+  return backendFetch('/etsy/sync',{method:'POST'}).then(function(r){return r.json();})
+    .then(function(d){
+      if(!d.ok){ if(!silent) toast('Etsy: '+(d.error||'ошибка'),'err'); return; }
+      var msg = d.imported ? ('Etsy: новых заказов — '+d.imported) : 'Etsy: новых заказов нет';
+      if(d.unmatched && d.unmatched.length) msg += ' · без SKU в каталоге: '+d.unmatched.length;
+      if(!silent || d.imported) toast(msg, d.unmatched && d.unmatched.length ? 'warn' : 'ok');
+      etsyRefreshStatus();
+    })
+    .catch(function(e){ if(!silent) toast('Ошибка сети: '+e.message,'err'); })
+    .finally(function(){ btns.forEach(function(b){ b.disabled=false; if(b._t) b.textContent=b._t; }); });
+}
+
+// Return from Etsy (?etsy=connected|error)
+(function(){
+  var q = new URLSearchParams(location.search);
+  if(!q.get('etsy')) return;
+  var ok = q.get('etsy')==='connected';
+  setTimeout(function(){ toast(ok ? 'Etsy подключён! '+(q.get('msg')||'') : 'Etsy: '+(q.get('msg')||'ошибка'), ok?'ok':'err'); }, 800);
+  history.replaceState(null,'',location.pathname);
+})();
+
+var _origGoTabEtsy = goTab;
+goTab = function(name, btn){
+  _origGoTabEtsy(name, btn);
+  if(name==='settings') etsyRefreshStatus();
+  if(name==='orders'){
+    // quietly pull new Etsy orders at most every 10 minutes
+    (etsyState ? Promise.resolve(etsyState) : etsyRefreshStatus()).then(function(d){
+      if(d && d.connected && Date.now()-etsyLastAutoSync > 600000){ etsyLastAutoSync = Date.now(); etsySync(true); }
+    });
+  }
 };
 
 // ===== SEND ORDER NOTIFICATION TO TELEGRAM =====
@@ -5700,10 +3642,10 @@ function printEnvelope(order){
   </div>
   <div class="recipient">
     <div class="recipient-label">받는 사람 / Получатель</div>
-    <div class="recipient-name">${order.name}</div>
-    <div class="recipient-phone">${order.phone}</div>
-    ${order.email ? '<div style="font-size:9pt;color:#888">'+order.email+'</div>' : ''}
-    <div class="recipient-address">${order.address}</div>
+    <div class="recipient-name">${escHtml(order.name)}</div>
+    <div class="recipient-phone">${escHtml(order.phone)}</div>
+    ${order.email ? '<div style="font-size:9pt;color:#888">'+escHtml(order.email)+'</div>' : ''}
+    <div class="recipient-address">${escHtml(order.address)}</div>
   </div>
 </div>
 
@@ -5757,21 +3699,63 @@ function printEnvelope(order){
 
 
 // ===== LABEL DESIGNER INTEGRATION =====
-function openLabelDesigner(order){
+// Everything the label designer needs about one order (label + packing slip)
+function orderItemList(order){
+  if(order.items && order.items.length){
+    return order.items.map(function(i){ return {title:i.title||'', qty:i.qty||1}; });
+  }
+  return String(order.product||'').split(/,\s*/).filter(Boolean).map(function(part){
+    var m = part.match(/^(.*?)\s*[x×]\s*(\d+)$/);
+    return m ? {title:m[1], qty:parseInt(m[2],10)} : {title:part, qty:1};
+  });
+}
+function labelDataForOrder(order){
   var isSealmary = order.shop==='sealmary';
   var sName = isSealmary ? (settings.smSenderName||'SealMary') : (settings.senderName||'KROPOT EKATERINA');
   var sAddr = isSealmary ? (settings.smSenderAddress||'') : (settings.senderAddress||'');
   var sPhone = isSealmary ? (settings.smSenderPhone||'') : (settings.senderPhone||'');
-  var senderText = sName + (sAddr?'\n'+sAddr:'') + (sPhone?'\n'+sPhone:'');
-  var data = {
+  return {
     name: order.name||'',
     phone: order.phone||'',
     address: order.address||'',
     order: order.orderNum||'',
-    sender: senderText
+    items: order.product||'',
+    email: order.email||'',
+    country: order.country||'',
+    shop: isSealmary ? 'sealmary' : 'bardak',
+    sender: sName + (sAddr?'\n'+sAddr:'') + (sPhone?'\n'+sPhone:''),
+    // packing slip
+    itemList: orderItemList(order),
+    totalText: order.totalText || (order.total ? fmt(order.total) : ''),
+    date: order.ts ? new Date(order.ts).toLocaleDateString('ru-RU') : '',
+    comment: order.comment||'',
+    source: orderSource(order)
   };
-  sessionStorage.setItem('labelOrderData', JSON.stringify(data));
+}
+function openLabelDesigner(order){
+  sessionStorage.removeItem('labelBatch');
+  sessionStorage.setItem('labelOrderData', JSON.stringify(labelDataForOrder(order)));
   window.open('label-designer.html?order=1', '_blank');
+}
+// Orders "ready to ship" under the current shop/source filters
+function readyToShipOrders(){
+  return orders.filter(function(o){
+    if(o.status!=='ready') return false;
+    if(orderShopFilter!=='all' && o.shop!==orderShopFilter) return false;
+    if(orderSourceFilter!=='all' && orderSource(o)!==orderSourceFilter) return false;
+    return true;
+  });
+}
+function openLabelBatch(){
+  var list = readyToShipOrders();
+  if(!list.length){ toast('Нет заказов со статусом «Готов к отправке»','warn'); return; }
+  sessionStorage.removeItem('labelOrderData');
+  sessionStorage.setItem('labelBatch', JSON.stringify(list.map(labelDataForOrder)));
+  window.open('label-designer.html?batch=1', '_blank');
+}
+function updateBatchButton(){
+  var b = document.getElementById('orders-batch-print');
+  if(b) b.textContent = '📦 Печать: готовы к отправке ('+readyToShipOrders().length+')';
 }
 
 
