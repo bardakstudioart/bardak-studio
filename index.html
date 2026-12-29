@@ -916,7 +916,7 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
         </ol>
         <b>Формулы</b>
         <ul>
-          <li><b>Себестоимость</b> = материалы + запас на брак + (минуты ÷ 60 × ставка за час) + доп. расходы + упаковка.</li>
+          <li><b>Себестоимость</b> = материалы + запас на брак + (часы твоей работы ÷ штук в партии × ставка за час) + доп. расходы + упаковка.</li>
           <li><b>Твоя цена</b> = себестоимость × (1 + наценка ÷ 100), округлённая вверх.</li>
           <li><b>Рекомендуем</b>: от ×2 до ×3 себестоимости. Минимум ×1.5, потолок для эксклюзива ×4.</li>
           <li><b>Цена Etsy</b> = (твоя цена + фикс. комиссия) ÷ (1 − комиссия %). Так после всех комиссий остаётся столько же, сколько на ярмарке.</li>
@@ -930,6 +930,7 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
         <b>Советы</b>
         <ul>
           <li>Время считай целиком: печать, резка, заливка, шлифовка, сборка, фото, упаковка. Удобно считать на партию: «2 часа на 30 стикеров».</li>
+          <li>Заказываешь в типографии? Этапы: «Рисунок 3 ч» и «Вёрстка 15 мин» — моя работа; «Типография и доставка 10 дн» — ожидание (в цену не идёт, но виден срок). Сам заказ добавь как материал: «Брелоки в типографии, 150 000 ₩ за 50 шт».</li>
           <li>Не забывай мелочи: пакетик, наклейка, визитка, бирка — они в «Упаковка и прочее на 1 шт».</li>
           <li>Аренду стола на ярмарке лучше не вкладывать в цену — она учитывается во вкладке «Расходы».</li>
           <li>Цена ниже ×1.5 — опасно: одна скидка или испорченная партия, и ты работаешь в минус.</li>
@@ -4582,7 +4583,9 @@ function cstCalc(r, s, mats){
   });
   var waste = materials * cstNum(s.waste) / 100;
   var batch = Math.max(1, cstNum(r.batch) || 1);
-  var minutes = cstNum(r.minutes) / batch;
+  var steps = cstSteps(r), workMin = 0, waitMin = 0;
+  steps.forEach(function(st){ var m = cstStepMinutes(st); if(st.wait) waitMin += m; else workMin += m; });
+  var minutes = workMin / batch;
   var labor = minutes / 60 * cstNum(s.hourly);
   var extra = cstNum(r.extra);
   var overhead = cstNum(s.overhead);
@@ -4597,8 +4600,27 @@ function cstCalc(r, s, mats){
     top: cstRoundUp(cost * 4, step)        // ceiling for unique handmade
   };
   var etsy = function(p){ var k = 1 - cstNum(s.etsyPct)/100; return k > 0 ? cstRoundUp((p + cstNum(s.etsyFixed)) / k, step) : 0; };
-  return {lines:lines, materials:materials, waste:waste, labor:labor, minutes:minutes, extra:extra, overhead:overhead,
+  return {lines:lines, materials:materials, waste:waste, labor:labor, minutes:minutes, workMin:workMin, waitMin:waitMin, batch:batch, extra:extra, overhead:overhead,
           cost:cost, markup:markup, yourPrice:yourPrice, range:range, etsy:etsy, usd:cstNum(s.usd)||1400};
+}
+// work steps: {name, amount, unit:'min'|'h'|'d', wait:bool}. A working day = 8 h; waiting days are calendar days.
+var CST_UNITS = {min:'мин', h:'ч', d:'дн'};
+function cstSteps(r){
+  if(r && r.steps) return r.steps;
+  return (r && cstNum(r.minutes) > 0) ? [{name:'Работа', amount:cstNum(r.minutes), unit:'min', wait:false}] : [];
+}
+function cstStepMinutes(st){
+  var a = cstNum(st.amount);
+  if(st.unit === 'h') return a*60;
+  if(st.unit === 'd') return a*(st.wait ? 24 : 8)*60;
+  return a;
+}
+function cstDur(min, wait){
+  if(min <= 0) return '0 мин';
+  if(wait) return min >= 1440 ? (Math.round(min/1440*10)/10)+' дн' : (Math.round(min/60*10)/10)+' ч';
+  if(min < 60) return (Math.round(min*10)/10)+' мин';
+  var h = Math.floor(min/60), m = Math.round(min - h*60);
+  return h+' ч'+(m ? ' '+m+' мин' : '');
 }
 function cstStatus(price, c){
   if(!c || c.cost <= 0 || !price) return null;
@@ -4734,8 +4756,11 @@ function cstPick(key, silent){
   var isDraft = key==='__new' || key.indexOf('draft_')===0;
   if(key!=='__new' && !isDraft && !cstProduct(key)){ cstPick('', true); return; }
   var saved = key==='__new' ? null : cstRecipes()[key];
-  cstWork = JSON.parse(JSON.stringify(saved || {items:[], minutes:0, batch:1, extra:0, markup:''}));
+  cstWork = JSON.parse(JSON.stringify(saved || {items:[], batch:1, extra:0, markup:''}));
   if(!cstWork.items) cstWork.items = [];
+  cstWork.steps = JSON.parse(JSON.stringify(cstSteps(cstWork)));
+  if(!cstWork.steps.length) cstWork.steps = [{name:'', amount:0, unit:'min', wait:false}];
+  delete cstWork.minutes;
   dn.style.display = isDraft ? '' : 'none';
   document.getElementById('cst-draft-name').value = isDraft ? (cstWork.name||'') : '';
   cstRenderEditor();
@@ -4765,10 +4790,22 @@ function cstRenderEditor(){
       }).join('')+
       '<button class="btn sm" onclick="cstItemAdd()" style="margin-top:4px">+ материал</button>'+
       '<div class="cst-hint" style="margin-top:4px">'+(cstShop==='masha' ? 'Например: на 1 кулон — 8 г смолы, 2 бусины, 45 см цепочки, 1 замочек.' : 'Например: на 1 стикер уходит 0.1 листа плёнки, если на листе 10 стикеров.')+'</div>'+
-      '<div class="cst-sub" style="margin-top:14px">Работа '+cstTip('Удобно считать партиями: например, 30 стикеров за 2 часа → 120 минут, 30 штук. Система поделит время на штуку и умножит на твою ставку.')+'</div>'+
-      '<div class="cst-row"><span class="cst-l">Минут на партию</span><input class="fi" type="number" min="0" step="any" value="'+cstNum(w.minutes)+'" style="width:80px" oninput="cstSetW(\'minutes\',this.value)">'+
-        '<span class="cst-l">штук в партии</span><input class="fi" type="number" min="1" step="1" value="'+(cstNum(w.batch)||1)+'" style="width:70px" oninput="cstSetW(\'batch\',this.value)"></div>'+
-      '<div class="cst-hint">Всё время на изготовление: печать, резка, сборка, упаковка. Ставка — <span id="cst-h-rate">'+cstMoney(s.hourly)+'</span>/час (в настройках).</div>'+
+      '<div class="cst-sub" style="margin-top:14px">Работа и сроки '+cstTip('Разбей на этапы: рисунок, вёрстка, печать, сборка… Для каждого выбери мин / ч / дн. «Моя работа» оплачивается по твоей ставке (1 рабочий день = 8 ч). «Ожидание» — типография, доставка, сушка смолы: в цену не идёт, но показывается срок изготовления.')+'</div>'+
+      w.steps.map(function(st, i){
+        return '<div class="cst-row cst-step'+(st.wait?' wait':'')+'">'+
+          '<input class="fi" value="'+cstEsc(st.name||'')+'" placeholder="'+(i===0?'Рисунок':'Этап')+'" style="flex:1;min-width:90px" oninput="cstStep('+i+',\'name\',this.value)">'+
+          '<input class="fi" type="number" min="0" step="any" value="'+cstNum(st.amount)+'" style="width:64px" oninput="cstStep('+i+',\'amount\',this.value)">'+
+          '<select class="fi" style="width:auto" onchange="cstStep('+i+',\'unit\',this.value)">'+
+            Object.keys(CST_UNITS).map(function(u){ return '<option value="'+u+'"'+((st.unit||'min')===u?' selected':'')+'>'+CST_UNITS[u]+'</option>'; }).join('')+'</select>'+
+          '<select class="fi" style="width:auto" onchange="cstStep('+i+',\'wait\',this.value===\'1\')">'+
+            '<option value="0"'+(st.wait?'':' selected')+'>моя работа</option><option value="1"'+(st.wait?' selected':'')+'>ожидание</option></select>'+
+          '<button class="btn sm" onclick="cstStepDel('+i+')">✕</button></div>';
+      }).join('')+
+      '<button class="btn sm" onclick="cstStepAdd()" style="margin-top:4px">+ этап</button>'+
+      '<div class="cst-row" style="margin-top:8px"><span class="cst-l">Штук в партии '+cstTip('На сколько штук делится время. Например: рисуешь брелок 3 ч и заказываешь 50 шт — на каждый брелок уйдёт 3.6 мин твоего времени. Если дизайн будешь допечатывать, можно указать, сколько всего планируешь продать.')+'</span>'+
+        '<input class="fi" type="number" min="1" step="1" value="'+(cstNum(w.batch)||1)+'" style="width:80px" oninput="cstSetW(\'batch\',this.value)"></div>'+
+      '<div class="cst-hint" id="cst-steps-sum"></div>'+
+      '<div class="cst-hint">Ставка — <span id="cst-h-rate">'+cstMoney(s.hourly)+'</span>/час (в настройках).</div>'+
       '<div class="cst-sub" style="margin-top:14px">Ещё на 1 шт '+cstTip('Расходы именно этого товара, которых нет в материалах: особая коробочка, подарочная лента, сертификат.')+'</div>'+
       '<div class="cst-row"><span class="cst-l">Доп. расходы ₩</span><input class="fi" type="number" min="0" step="10" value="'+cstNum(w.extra)+'" style="width:90px" oninput="cstSetW(\'extra\',this.value)">'+
         '<span class="cst-hint">особая упаковка, бирка…</span></div>'+
@@ -4787,6 +4824,12 @@ function cstRenderEditor(){
 function cstItem(i, f, v){ cstWork.items[i][f] = f==='qty' ? cstNum(v) : v; cstDirty(); if(f==='mid') cstRenderEditor(); else cstRecalc(); }
 function cstItemAdd(){ cstWork.items.push({mid:'', qty:1}); cstDirty(); cstRenderEditor(); }
 function cstItemDel(i){ cstWork.items.splice(i,1); cstDirty(); cstRenderEditor(); }
+function cstStep(i, f, v){
+  var st = cstWork.steps[i]; st[f] = f==='amount' ? cstNum(v) : v; cstDirty();
+  if(f==='wait'){ cstRenderEditor(); } else cstRecalc();
+}
+function cstStepAdd(){ cstWork.steps.push({name:'', amount:0, unit:'min', wait:false}); cstDirty(); cstRenderEditor(); }
+function cstStepDel(i){ cstWork.steps.splice(i,1); cstDirty(); cstRenderEditor(); }
 function cstSetW(f, v, allowEmpty){ cstWork[f] = (allowEmpty && String(v).trim()==='') ? '' : cstNum(v); cstDirty(); cstRecalc(); }
 
 function cstRecalc(){
@@ -4795,6 +4838,11 @@ function cstRecalc(){
   var hr = document.getElementById('cst-h-rate'); if(hr) hr.textContent = cstMoney(s.hourly);
   var md = document.getElementById('cst-mk-def'); if(md) md.textContent = cstNum(s.markup);
   var mi = document.getElementById('cst-mk-inp'); if(mi) mi.placeholder = cstNum(s.markup);
+  var sm = document.getElementById('cst-steps-sum');
+  if(sm) sm.innerHTML = c.workMin || c.waitMin
+    ? 'Моя работа: <b>'+cstDur(c.workMin)+'</b> на партию'+(c.batch>1 ? ' → '+cstDur(c.minutes)+' на 1 шт' : '')+
+      (c.waitMin ? ' · Срок изготовления: <b>≈ '+cstDur(c.workMin/60/8*1440 + c.waitMin, true)+'</b>' : '')
+    : '';
   var p = cstCur && cstCur.indexOf('draft_')!==0 && cstCur!=='__new' ? cstProduct(cstCur) : null;
   var price = p ? cstNum(p.price) : 0;
   if(c.cost <= 0){
@@ -4812,7 +4860,7 @@ function cstRecalc(){
     '<div class="cst-sub">Себестоимость 1 шт '+cstTip('Сколько стоит сделать одну штуку, включая оплату твоего времени. Продавать дешевле — значит работать бесплатно или в минус.')+'</div>'+
     row('Материалы', c.materials)+
     (c.waste ? row('Запас на брак', c.waste, cstNum(s.waste)+'%') : '')+
-    row('Твоё время', c.labor, (Math.round(c.minutes*10)/10)+' мин')+
+    row('Твоё время', c.labor, cstDur(c.minutes)+' на 1 шт')+
     (c.extra ? row('Доп. расходы', c.extra) : '')+
     (c.overhead ? row('Упаковка и прочее', c.overhead) : '')+
     '<div class="cst-line cst-total"><span>Себестоимость</span><b>'+cstMoney(c.cost)+'</b></div>'+
@@ -4855,7 +4903,9 @@ function cstMarket(p){
 // ── save / apply ─────────────────────────────────────
 function cstClean(w){
   return {items:(w.items||[]).filter(function(it){ return it.mid; }).map(function(it){ return {mid:it.mid, qty:cstNum(it.qty)}; }),
-    minutes:cstNum(w.minutes), batch:Math.max(1, Math.round(cstNum(w.batch))||1), extra:cstNum(w.extra),
+    steps:(w.steps||[]).filter(function(st){ return cstNum(st.amount) > 0 || (st.name||'').trim(); }).map(function(st){
+      return {name:(st.name||'').trim(), amount:cstNum(st.amount), unit:CST_UNITS[st.unit] ? st.unit : 'min', wait:!!st.wait}; }),
+    batch:Math.max(1, Math.round(cstNum(w.batch))||1), extra:cstNum(w.extra),
     markup:(w.markup===''||w.markup==null) ? '' : cstNum(w.markup), updated:Date.now()};
 }
 function cstSave(){
@@ -4942,6 +4992,7 @@ goTab = function(name, btn){
 @media(max-width:760px){.cst-grid{grid-template-columns:1fr}}
 .cst-row{display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
 .cst-l{font-size:12px;font-weight:700;color:var(--muted)}
+.cst-step.wait input,.cst-step.wait select{background:#F4F2EC;color:#777}
 .cst-unit{font-size:12px;color:var(--muted);min-width:30px}
 .cst-res{background:var(--bg);border-radius:12px;padding:12px 14px}
 .cst-line{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:3px 0}
