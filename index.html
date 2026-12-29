@@ -371,6 +371,7 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
       <button class="tab" onclick="goTab('events',this)">📅 Ивенты</button>
       <button class="tab" onclick="goTab('catalog',this)">🏷 Каталог</button>
       <button class="tab" onclick="goTab('inventory',this)">📦 Склад</button>
+      <button class="tab" onclick="goTab('costing',this)">🧮 Себестоимость</button>
       <button class="tab" onclick="goTab('expenses',this)">💸 Расходы</button>
       <button class="tab" onclick="goTab('orders',this)">🛒 Заказы</button>
       <button class="tab" onclick="goTab('publish',this)">📸 Публикации</button>
@@ -890,6 +891,110 @@ body{font-family:"Nunito",sans-serif;background:var(--bg);color:var(--text);font
 
 
 <!-- EXPENSES -->
+<div id="pg-costing" class="pg">
+  <div class="card">
+    <div class="card-hd">
+      <h3>🧮 Себестоимость и цена</h3>
+      <span style="flex:1"></span>
+      <button class="btn sm bdg k" id="cst-shop-katya" onclick="cstSetShop('katya')">Bardak Studio</button>
+      <button class="btn sm bdg m" id="cst-shop-masha" onclick="cstSetShop('masha')">SealMary</button>
+    </div>
+    <div style="padding:.75rem 1.25rem;font-size:12px;color:var(--muted);line-height:1.5">
+      Себестоимость = материалы (+ запас на брак) + твоё время + упаковка и прочее на штуку.
+      Твоя цена = себестоимость + твоя наценка. Рекомендуемый диапазон считается от себестоимости.
+      <span style="display:block;margin-top:4px">Наведи или нажми на <span class="cst-i" style="pointer-events:none">?</span> рядом с полем — там подсказка.</span>
+    </div>
+    <details class="cst-help">
+      <summary>📖 Шпаргалка: как пользоваться и что значат цифры</summary>
+      <div class="cst-help-body">
+        <b>С чего начать</b>
+        <ol>
+          <li><b>Настройки</b> (внизу) — один раз: сколько стоит твой час, твоя обычная наценка, упаковка на штуку.</li>
+          <li><b>Материалы</b> — всё, что покупаешь: цена упаковки и сколько в ней штук / грамм / см. Цена за единицу посчитается сама.</li>
+          <li><b>Расчёт товара</b> — выбери товар и укажи, сколько каждого материала уходит на 1 шт и сколько минут занимает работа. Нажми «Сохранить расчёт».</li>
+          <li>Посмотри, попадает ли текущая цена в рекомендуемый диапазон. Если нет — кнопкой можно сразу поставить новую цену в каталог.</li>
+        </ol>
+        <b>Формулы</b>
+        <ul>
+          <li><b>Себестоимость</b> = материалы + запас на брак + (минуты ÷ 60 × ставка за час) + доп. расходы + упаковка.</li>
+          <li><b>Твоя цена</b> = себестоимость × (1 + наценка ÷ 100), округлённая вверх.</li>
+          <li><b>Рекомендуем</b>: от ×2 до ×3 себестоимости. Минимум ×1.5, потолок для эксклюзива ×4.</li>
+          <li><b>Цена Etsy</b> = (твоя цена + фикс. комиссия) ÷ (1 − комиссия %). Так после всех комиссий остаётся столько же, сколько на ярмарке.</li>
+        </ul>
+        <b>Наценка и маржа — не одно и то же</b>
+        <ul>
+          <li><b>Наценка</b> — сколько % добавляешь <i>к себестоимости</i>. Себестоимость 1 000 ₩, наценка 100% → цена 2 000 ₩.</li>
+          <li><b>Маржа</b> — какая доля <i>от цены</i> остаётся прибылью. В том же примере маржа 50%.</li>
+          <li>Наценка 50% = маржа 33% · 100% = 50% · 150% = 60% · 200% = 67%.</li>
+        </ul>
+        <b>Советы</b>
+        <ul>
+          <li>Время считай целиком: печать, резка, заливка, шлифовка, сборка, фото, упаковка. Удобно считать на партию: «2 часа на 30 стикеров».</li>
+          <li>Не забывай мелочи: пакетик, наклейка, визитка, бирка — они в «Упаковка и прочее на 1 шт».</li>
+          <li>Аренду стола на ярмарке лучше не вкладывать в цену — она учитывается во вкладке «Расходы».</li>
+          <li>Цена ниже ×1.5 — опасно: одна скидка или испорченная партия, и ты работаешь в минус.</li>
+          <li>Сравнивай с похожими товарами — под рекомендацией видно цены той же категории в твоём каталоге.</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+
+  <div class="card">
+    <div class="card-hd"><h3>🧾 Расчёт товара</h3><span class="cst-i" tabindex="0" data-tip="Выбери товар из каталога. Галочка ✓ — расчёт уже сохранён. «Новый черновик» — прикинуть цену идеи, которой ещё нет в каталоге.">?</span></div>
+    <div style="padding:1rem 1.25rem">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
+        <div style="flex:1;min-width:220px">
+          <div class="cst-lbl">Товар</div>
+          <select class="fi" id="cst-product" style="width:100%" onchange="cstPick(this.value)"></select>
+        </div>
+        <div id="cst-draft-name-wrap" style="display:none;flex:1;min-width:180px">
+          <div class="cst-lbl">Название черновика</div>
+          <input class="fi" id="cst-draft-name" placeholder="Новый брелок..." style="width:100%" oninput="cstDirty()">
+        </div>
+      </div>
+      <div id="cst-editor"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd"><h3>📋 Все товары</h3><span class="cst-i" tabindex="0" data-tip="Сводка по всем товарам магазина: себестоимость, прибыль с 1 шт и попадает ли цена в рекомендуемый диапазон. Нажми на строку, чтобы открыть расчёт.">?</span><span style="font-size:12px;color:var(--muted)">нажми на товар, чтобы открыть расчёт</span></div>
+    <div id="cst-overview" style="padding:.5rem 1.25rem 1rem;overflow-x:auto"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd"><h3>🎨 Материалы</h3><span style="font-size:12px;color:var(--muted)">цена упаковки и сколько в ней штук, листов, метров…</span></div>
+    <div style="padding:1rem 1.25rem">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
+        <div><div class="cst-lbl">Название</div><input class="fi" id="cst-m-name" placeholder="Плёнка A4 глянец" style="width:180px"></div>
+        <div><div class="cst-lbl">Цена упаковки ₩ <span class="cst-i" tabindex="0" data-tip="Сколько ты заплатила за всю упаковку / моток / банку. Можно включить доставку, если она была.">?</span></div><input class="fi" id="cst-m-price" type="number" min="0" placeholder="20000" style="width:120px"></div>
+        <div><div class="cst-lbl">Сколько в упаковке <span class="cst-i" tabindex="0" data-tip="Сколько единиц в этой упаковке: штук, листов, грамм, см… Единицу выбери справа — в расчёте товара количество будет в ней же.">?</span></div><input class="fi" id="cst-m-qty" type="number" min="0" step="any" placeholder="50" style="width:110px"></div>
+        <div><div class="cst-lbl">Единица</div>
+          <select class="fi" id="cst-m-unit"><option>шт</option><option>лист</option><option>пара</option><option>см</option><option>м</option><option>г</option><option>мл</option></select></div>
+        <button class="btn grn sm" onclick="cstAddMaterial()">+ Добавить</button>
+      </div>
+      <div class="cst-hint" id="cst-m-example"></div>
+      <div class="cst-hint">Если заказываешь готовые изделия партией (например, 100 значков за 80 000 ₩) — добавь это как материал: цена 80000, в упаковке 100 шт.</div>
+      <div id="cst-materials" style="margin-top:10px;overflow-x:auto"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd"><h3>⚙️ Настройки расчёта</h3><span id="cst-settings-shop" style="font-size:12px;color:var(--muted)"></span></div>
+    <div style="padding:1rem 1.25rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px" id="cst-settings">
+      <div><div class="cst-lbl">Оплата твоего часа, ₩ <span class="cst-i" tabindex="0" data-tip="Сколько ты хочешь получать за час работы руками. Для ориентира: минимальная оплата в Корее в 2026 — 10 320 ₩/час. Не ставь 0 — твоё время тоже стоит денег.">?</span></div><input class="fi cst-set" data-k="hourly" type="number" min="0" step="500" style="width:100%"></div>
+      <div><div class="cst-lbl">Наценка по умолчанию, % <span class="cst-i" tabindex="0" data-tip="Сколько % добавлять к себестоимости. 100% = цена ×2. Можно поменять для отдельного товара в его расчёте. Это твоя прибыль сверх оплаты времени.">?</span></div><input class="fi cst-set" data-k="markup" type="number" min="0" step="5" style="width:100%"></div>
+      <div><div class="cst-lbl">Упаковка и прочее на 1 шт, ₩ <span class="cst-i" tabindex="0" data-tip="Расходы на каждую проданную штуку, общие для всех товаров: пакетик, наклейка, визитка, бирка. Добавляется к каждому товару.">?</span></div><input class="fi cst-set" data-k="overhead" type="number" min="0" step="10" style="width:100%"></div>
+      <div><div class="cst-lbl">Запас на брак, % от материалов <span class="cst-i" tabindex="0" data-tip="Часть материала всегда уходит в брак: пузыри в смоле, кривой рез, тестовая печать. 5–10% — обычно.">?</span></div><input class="fi cst-set" data-k="waste" type="number" min="0" step="1" style="width:100%"></div>
+      <div><div class="cst-lbl">Округлять цену до, ₩ <span class="cst-i" tabindex="0" data-tip="Рекомендуемые цены округляются вверх: до 100, 500 или 1 000 ₩. На ярмарке удобнее круглые цены — меньше сдачи.">?</span></div>
+        <select class="fi cst-set" data-k="round" style="width:100%"><option value="100">100</option><option value="500">500</option><option value="1000">1 000</option></select></div>
+      <div><div class="cst-lbl">Комиссии Etsy, % <span class="cst-i" tabindex="0" data-tip="Процент, который Etsy забирает с продажи: комиссия за транзакцию (6.5%) + обработка платежа (~3%, зависит от страны). Точные цифры — в Etsy → Finances.">?</span></div><input class="fi cst-set" data-k="etsyPct" type="number" min="0" step="0.1" style="width:100%"></div>
+      <div><div class="cst-lbl">Etsy фикс. за продажу, ₩ <span class="cst-i" tabindex="0" data-tip="Фиксированная часть комиссий на каждую продажу: размещение $0.20 + фикс за обработку платежа. Переведи в воны.">?</span></div><input class="fi cst-set" data-k="etsyFixed" type="number" min="0" step="10" style="width:100%"></div>
+      <div><div class="cst-lbl">Курс ₩ за 1 $ <span class="cst-i" tabindex="0" data-tip="Нужен только чтобы показать цену Etsy в долларах. Поправляй, если курс сильно изменился.">?</span></div><input class="fi cst-set" data-k="usd" type="number" min="1" step="10" style="width:100%"></div>
+    </div>
+    <div class="cst-hint" style="padding:0 1.25rem 1rem">Etsy по умолчанию: 6.5% с продажи + ~3% за оплату; фикс ≈ размещение $0.20 + фикс за оплату. Проверь в разделе Finances своего магазина Etsy и поправь, если отличается.</div>
+  </div>
+</div>
+
 <div id="pg-expenses" class="pg">
   <!-- Add expense form -->
   <div class="card">
@@ -1864,15 +1969,14 @@ function loadDefaultProducts(){
   DEFAULTS.forEach(function(p){db.ref('products').push({id:p.id,name:p.name,price:p.price,owner:p.owner,brought:0,sold:0});});
   toast('Загружаем товары...','ok');
 }
+// Barcode labels for label printers / A4 sticker sheets: separate page
 function printLabels(){
-  var list=catFilter==='all'?products:products.filter(function(p){return p.owner===catFilter;});
-  var pa=document.getElementById('print-area');
-  pa.innerHTML='<div class="label-sheet">'+list.map(function(p){
-    var tmp=document.createElement('canvas');
-    try{JsBarcode(tmp,p.id,{format:'CODE128',width:2,height:60,displayValue:true,margin:6,fontSize:10});}catch(e){}
-    return '<div class="label"><div class="label-name">'+p.name+'</div><div class="label-owner">'+ownerLabel(p.owner)+'</div><div class="label-price">'+fmt(p.price)+'</div><img src="'+tmp.toDataURL('image/png')+'" style="width:100%;max-width:160px;display:block;margin:0 auto"></div>';
-  }).join('')+'</div>';
-  setTimeout(function(){window.print();},300);
+  var list = products.map(function(p){
+    return {id:p.id, name:p.name, price:p.price, owner:p.owner, brought:p.brought||0, sold:p.sold||0, category:p.category||''};
+  }).filter(function(p){ return p.id; });
+  if(!list.length){ toast('Каталог пуст','warn'); return; }
+  sessionStorage.setItem('barcodeProducts', JSON.stringify(list));
+  window.open('barcode-labels.html'+(catFilter!=='all' ? '?shop='+catFilter : ''), '_blank');
 }
 
 // INVENTORY
@@ -4414,6 +4518,452 @@ setTimeout(function(){
 }, 800);
 
 </script>
+
+<script>
+// ===== COSTING: cost price + recommended selling price =====
+var CST_DEFAULTS = {hourly:12000, markup:100, overhead:0, waste:5, round:100, etsyPct:9.5, etsyFixed:650, usd:1400};
+var cstData = {};            // costing/<owner>/{settings,materials,recipes}
+var cstShop = null;          // 'katya' | 'masha'
+var cstCur = null;           // current key: product fbKey or 'draft_...' or '__new'
+var cstWork = null;          // recipe being edited
+var cstListening = false;
+var cstIsDirty = false;
+
+function cstTip(t){ return '<span class="cst-i" tabindex="0" data-tip="'+cstEsc(t)+'">?</span>'; }
+(function(){
+  var box = null, cur = null, shownAt = 0;
+  function show(el){
+    if(cur !== el) shownAt = Date.now();
+    if(!box){ box = document.createElement('div'); box.className = 'cst-tipbox'; document.body.appendChild(box); }
+    cur = el; box.textContent = el.getAttribute('data-tip'); box.style.display = 'block';
+    var r = el.getBoundingClientRect(), w = Math.min(280, window.innerWidth - 16);
+    box.style.width = w+'px';
+    box.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width/2 - w/2))+'px';
+    var h = box.offsetHeight, top = r.bottom + 6;
+    if(top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    box.style.top = top+'px';
+  }
+  function hide(){ if(box) box.style.display = 'none'; cur = null; }
+  function tipOf(t){ return t && t.closest ? t.closest('.cst-i[data-tip]') : null; }
+  // on touch screens only taps count; hover events there are synthetic
+  var touchAt = 0;
+  document.addEventListener('pointerdown', function(e){ if(e.pointerType !== 'mouse') touchAt = Date.now(); }, true);
+  document.addEventListener('touchstart', function(){ touchAt = Date.now(); }, true);
+  function isTouch(){ return Date.now() - touchAt < 1500; }
+  document.addEventListener('mouseover', function(e){ if(isTouch()) return; var el = tipOf(e.target); if(el) show(el); });
+  document.addEventListener('mouseout', function(e){ if(isTouch()) return; var el = tipOf(e.target); if(el && !el.contains(e.relatedTarget)) hide(); });
+  document.addEventListener('click', function(e){
+    var el = tipOf(e.target);
+    if(el){ e.preventDefault(); e.stopPropagation(); if(cur === el && box && box.style.display==='block' && (isTouch() || Date.now() - shownAt > 400)) hide(); else show(el); }
+    else hide();
+  }, true);
+  window.addEventListener('scroll', hide, true);
+})();
+function cstEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+function cstNum(v){ var n = parseFloat(String(v).replace(',','.')); return isFinite(n) ? n : 0; }
+function cstMoney(n){ return Math.round(n||0).toLocaleString('ru-RU')+' ₩'; }
+function cstDefaultShop(){ var u = firebase.auth().currentUser; return (u && u.email && /feasillhin/i.test(u.email)) ? 'masha' : 'katya'; }
+function cstShopData(){ return cstData[cstShop] || {}; }
+function cstSettings(){ return Object.assign({}, CST_DEFAULTS, cstShopData().settings || {}); }
+function cstMaterials(){ return cstShopData().materials || {}; }
+function cstRecipes(){ return cstShopData().recipes || {}; }
+function cstRef(path){ return db.ref('costing/'+cstShop+(path?'/'+path:'')); }
+function cstUnitCost(m){ return m && cstNum(m.packQty) > 0 ? cstNum(m.packPrice)/cstNum(m.packQty) : 0; }
+function cstRoundUp(n, step){ step = step || 100; return n > 0 ? Math.ceil(n/step)*step : 0; }
+function cstShopProducts(){ return products.filter(function(p){ return p.owner === cstShop; }); }
+
+// pure calculation: recipe + settings + materials -> numbers
+function cstCalc(r, s, mats){
+  r = r || {}; var lines = [];
+  var materials = 0;
+  (r.items || []).forEach(function(it){
+    var m = mats[it.mid]; var c = cstUnitCost(m) * cstNum(it.qty);
+    materials += c; lines.push({name: m ? m.name : '(удалён)', qty: cstNum(it.qty), unit: m ? m.unit : '', cost: c});
+  });
+  var waste = materials * cstNum(s.waste) / 100;
+  var batch = Math.max(1, cstNum(r.batch) || 1);
+  var minutes = cstNum(r.minutes) / batch;
+  var labor = minutes / 60 * cstNum(s.hourly);
+  var extra = cstNum(r.extra);
+  var overhead = cstNum(s.overhead);
+  var cost = materials + waste + labor + extra + overhead;
+  var markup = (r.markup === '' || r.markup == null) ? cstNum(s.markup) : cstNum(r.markup);
+  var step = cstNum(s.round) || 100;
+  var yourPrice = cstRoundUp(cost * (1 + markup/100), step);
+  var range = {
+    min: cstRoundUp(cost * 1.5, step),     // below this discounts / defects eat the profit
+    low: cstRoundUp(cost * 2, step),       // recommended from
+    high: cstRoundUp(cost * 3, step),      // recommended to
+    top: cstRoundUp(cost * 4, step)        // ceiling for unique handmade
+  };
+  var etsy = function(p){ var k = 1 - cstNum(s.etsyPct)/100; return k > 0 ? cstRoundUp((p + cstNum(s.etsyFixed)) / k, step) : 0; };
+  return {lines:lines, materials:materials, waste:waste, labor:labor, minutes:minutes, extra:extra, overhead:overhead,
+          cost:cost, markup:markup, yourPrice:yourPrice, range:range, etsy:etsy, usd:cstNum(s.usd)||1400};
+}
+function cstStatus(price, c){
+  if(!c || c.cost <= 0 || !price) return null;
+  if(price < c.cost) return {cls:'bad', t:'ниже себестоимости'};
+  if(price < c.range.min) return {cls:'warn', t:'слишком низкая'};
+  if(price < c.range.low) return {cls:'warn', t:'ниже рекомендуемой'};
+  if(price <= c.range.high) return {cls:'ok', t:'в рекомендуемом диапазоне'};
+  if(price <= c.range.top) return {cls:'ok', t:'выше среднего, ок'};
+  return {cls:'hi', t:'выше потолка'};
+}
+
+// ── shop / listeners ─────────────────────────────────
+function cstInit(){
+  if(!cstShop) cstShop = cstDefaultShop();
+  if(!cstListening){
+    cstListening = true;
+    db.ref('costing').on('value', function(snap){
+      cstData = snap.val() || {};
+      cstRenderAll(false);
+    }, function(){ toast('Нет доступа к данным себестоимости','err'); });
+  }
+  cstRenderAll(true);
+}
+function cstSetShop(s){
+  if(cstIsDirty && !confirm('Расчёт не сохранён. Переключить магазин?')) return;
+  cstShop = s; cstCur = null; cstWork = null; cstIsDirty = false; cstRenderAll(true);
+}
+function cstRenderAll(full){
+  if(!cstShop) return;
+  ['katya','masha'].forEach(function(s){
+    var b = document.getElementById('cst-shop-'+s); if(!b) return;
+    b.style.outline = s===cstShop ? '2px solid var(--text)' : 'none';
+    b.style.opacity = s===cstShop ? '1' : '.55';
+  });
+  document.getElementById('cst-settings-shop').textContent = cstShop==='masha' ? 'для SealMary' : 'для Bardak Studio';
+  var ex = document.getElementById('cst-m-example');
+  ex.textContent = cstShop==='masha'
+    ? 'Примеры: «Смола эпоксидная, 25 000 ₩ за 500 г» · «Бусины, 5 000 ₩ за 100 шт» · «Цепочка, 12 000 ₩ за 10 м» · «Швензы, 6 000 ₩ за 50 пар».'
+    : 'Примеры: «Плёнка A4, 20 000 ₩ за 50 листов» · «Заготовки значков, 30 000 ₩ за 100 шт» · «Карабины, 8 000 ₩ за 100 шт».';
+  document.getElementById('cst-m-name').placeholder = cstShop==='masha' ? 'Смола эпоксидная' : 'Плёнка A4 глянец';
+  cstRenderSettings(); cstRenderMaterials(); cstRenderProductSelect(); cstRenderOverview();
+  // rebuild the editor only when needed, so a click in it is not lost to a re-render
+  var sig = cstMatSig();
+  if(full || !cstWork) cstPick(cstCur || '', true);
+  else if(sig !== cstLastSig && !document.getElementById('cst-editor').contains(document.activeElement)) cstRenderEditor();
+  else cstRecalc();
+}
+var cstLastSig = '';
+function cstMatSig(){ var m = cstMaterials(); return JSON.stringify(Object.keys(m).sort().map(function(k){ return [k, m[k].name, m[k].unit, m[k].packPrice, m[k].packQty]; })); }
+
+// ── settings ─────────────────────────────────────────
+function cstRenderSettings(){
+  var s = cstSettings();
+  document.querySelectorAll('#cst-settings .cst-set').forEach(function(inp){
+    if(inp === document.activeElement) return;
+    inp.value = s[inp.getAttribute('data-k')];
+  });
+}
+document.addEventListener('change', function(e){
+  var t = e.target; if(!t.classList || !t.classList.contains('cst-set')) return;
+  var k = t.getAttribute('data-k'); var v = cstNum(t.value);
+  if(v < 0) v = 0;
+  cstRef('settings/'+k).set(v).then(function(){ toast('Настройка сохранена','ok'); });
+});
+
+// ── materials ────────────────────────────────────────
+function cstAddMaterial(){
+  var name = document.getElementById('cst-m-name').value.trim();
+  var price = cstNum(document.getElementById('cst-m-price').value);
+  var qty = cstNum(document.getElementById('cst-m-qty').value);
+  var unit = document.getElementById('cst-m-unit').value;
+  if(!name){ toast('Введи название материала','warn'); return; }
+  if(price <= 0 || qty <= 0){ toast('Укажи цену упаковки и количество в ней','warn'); return; }
+  cstRef('materials').push({name:name, packPrice:price, packQty:qty, unit:unit}).then(function(){
+    ['cst-m-name','cst-m-price','cst-m-qty'].forEach(function(id){ document.getElementById(id).value=''; });
+    toast('Материал добавлен','ok');
+  });
+}
+function cstRenderMaterials(){
+  var box = document.getElementById('cst-materials');
+  if(box.contains(document.activeElement)) return;
+  var mats = cstMaterials(), keys = Object.keys(mats).sort(function(a,b){ return (mats[a].name||'').localeCompare(mats[b].name||''); });
+  if(!keys.length){ box.innerHTML = '<div class="cst-hint">Пока нет материалов. Добавь первый — бумагу, плёнку, заготовки, фурнитуру…</div>'; return; }
+  box.innerHTML = '<table class="cst-tbl"><tr><th>Материал</th><th>Цена упаковки ₩</th><th>В упаковке</th><th>Ед.</th><th>За 1 ед.</th><th></th></tr>'+
+    keys.map(function(k){ var m = mats[k];
+      return '<tr><td><input class="fi cst-mi" data-k="'+k+'" data-f="name" value="'+cstEsc(m.name)+'" style="width:170px"></td>'+
+        '<td><input class="fi cst-mi" data-k="'+k+'" data-f="packPrice" type="number" min="0" value="'+cstNum(m.packPrice)+'" style="width:100px"></td>'+
+        '<td><input class="fi cst-mi" data-k="'+k+'" data-f="packQty" type="number" min="0" step="any" value="'+cstNum(m.packQty)+'" style="width:80px"></td>'+
+        '<td>'+cstEsc(m.unit||'шт')+'</td>'+
+        '<td><b>'+cstUnitText(cstUnitCost(m))+'</b></td>'+
+        '<td><button class="btn sm red" onclick="cstDelMaterial(\''+k+'\')">✕</button></td></tr>';
+    }).join('')+'</table>';
+}
+function cstUnitText(v){ return v >= 100 ? cstMoney(v) : (Math.round(v*10)/10).toLocaleString('ru-RU')+' ₩'; }
+document.addEventListener('change', function(e){
+  var t = e.target; if(!t.classList || !t.classList.contains('cst-mi')) return;
+  var f = t.getAttribute('data-f'), v = f==='name' ? t.value.trim() : cstNum(t.value);
+  if(f==='name' && !v) return;
+  if(f!=='name' && v <= 0){ toast('Значение должно быть больше 0','warn'); return; }
+  cstRef('materials/'+t.getAttribute('data-k')+'/'+f).set(v).then(function(){ t.blur(); });
+});
+function cstDelMaterial(k){
+  var m = cstMaterials()[k]; if(!m) return;
+  var used = Object.keys(cstRecipes()).filter(function(r){ return (cstRecipes()[r].items||[]).some(function(it){ return it.mid===k; }); }).length;
+  if(!confirm('Удалить «'+m.name+'»?'+(used ? '\nОн используется в расчётах ('+used+') — там он станет «удалён».' : ''))) return;
+  cstRef('materials/'+k).remove();
+}
+
+// ── product picker ───────────────────────────────────
+function cstRenderProductSelect(){
+  var sel = document.getElementById('cst-product'); if(sel === document.activeElement) return;
+  var recs = cstRecipes();
+  var prods = cstShopProducts().slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  var drafts = Object.keys(recs).filter(function(k){ return k.indexOf('draft_')===0; });
+  sel.innerHTML = '<option value="">— выбери товар —</option>'+
+    '<optgroup label="Каталог">'+prods.map(function(p){
+      return '<option value="'+p.fbKey+'">'+(recs[p.fbKey] ? '✓ ' : '')+cstEsc(p.name)+' · '+cstEsc(p.id)+'</option>'; }).join('')+'</optgroup>'+
+    (drafts.length ? '<optgroup label="Черновики (ещё не в каталоге)">'+drafts.map(function(k){
+      return '<option value="'+k+'">📝 '+cstEsc(recs[k].name||'Черновик')+'</option>'; }).join('')+'</optgroup>' : '')+
+    '<option value="__new">➕ Новый черновик (товара ещё нет в каталоге)</option>';
+  sel.value = cstCur || '';
+}
+function cstPick(key, silent){
+  if(!silent && cstIsDirty && key !== cstCur && !confirm('Расчёт не сохранён. Открыть другой товар?')){
+    document.getElementById('cst-product').value = cstCur || ''; return;
+  }
+  cstCur = key || null; cstIsDirty = false;
+  var sel = document.getElementById('cst-product'); if(sel.value !== (key||'')) sel.value = key || '';
+  var ed = document.getElementById('cst-editor');
+  var dn = document.getElementById('cst-draft-name-wrap');
+  if(!key){ cstWork = null; dn.style.display='none';
+    ed.innerHTML = '<div class="cst-hint">Выбери товар из каталога — или создай черновик, чтобы прикинуть цену новой идеи.</div>'; return; }
+  var isDraft = key==='__new' || key.indexOf('draft_')===0;
+  if(key!=='__new' && !isDraft && !cstProduct(key)){ cstPick('', true); return; }
+  var saved = key==='__new' ? null : cstRecipes()[key];
+  cstWork = JSON.parse(JSON.stringify(saved || {items:[], minutes:0, batch:1, extra:0, markup:''}));
+  if(!cstWork.items) cstWork.items = [];
+  dn.style.display = isDraft ? '' : 'none';
+  document.getElementById('cst-draft-name').value = isDraft ? (cstWork.name||'') : '';
+  cstRenderEditor();
+}
+function cstProduct(k){ return products.find(function(p){ return p.fbKey===k; }); }
+function cstDirty(){ cstIsDirty = true; var b = document.getElementById('cst-save'); if(b) b.textContent = '💾 Сохранить расчёт *'; }
+
+// ── editor ───────────────────────────────────────────
+function cstRenderEditor(){
+  var ed = document.getElementById('cst-editor'), w = cstWork, mats = cstMaterials();
+  var mkeys = Object.keys(mats).sort(function(a,b){ return (mats[a].name||'').localeCompare(mats[b].name||''); });
+  var opts = function(sel){ return '<option value="">— материал —</option>'+mkeys.map(function(k){
+    return '<option value="'+k+'"'+(k===sel?' selected':'')+'>'+cstEsc(mats[k].name)+' ('+cstUnitText(cstUnitCost(mats[k]))+'/'+cstEsc(mats[k].unit||'шт')+')</option>'; }).join(''); };
+  var s = cstSettings();
+  cstLastSig = cstMatSig();
+  ed.innerHTML =
+    '<div class="cst-grid">'+
+    '<div>'+
+      '<div class="cst-sub">Материалы на 1 шт '+cstTip('Выбери материал и впиши, сколько его уходит на ОДНУ штуку — в той же единице, что в справочнике. Дробные числа можно: 0.1 листа, 8 г, 45 см.')+'</div>'+
+      (mkeys.length ? '' : '<div class="cst-hint" style="margin-bottom:6px">Сначала добавь материалы в разделе «🎨 Материалы» ниже.</div>')+
+      w.items.map(function(it, i){
+        var m = mats[it.mid];
+        return '<div class="cst-row"><select class="fi" style="flex:1;min-width:0" onchange="cstItem('+i+',\'mid\',this.value)">'+opts(it.mid)+'</select>'+
+          '<input class="fi" type="number" min="0" step="any" value="'+cstNum(it.qty)+'" style="width:78px" oninput="cstItem('+i+',\'qty\',this.value)" title="Сколько уходит на 1 шт">'+
+          '<span class="cst-unit">'+cstEsc(m ? m.unit||'шт' : '')+'</span>'+
+          '<button class="btn sm" onclick="cstItemDel('+i+')">✕</button></div>';
+      }).join('')+
+      '<button class="btn sm" onclick="cstItemAdd()" style="margin-top:4px">+ материал</button>'+
+      '<div class="cst-hint" style="margin-top:4px">'+(cstShop==='masha' ? 'Например: на 1 кулон — 8 г смолы, 2 бусины, 45 см цепочки, 1 замочек.' : 'Например: на 1 стикер уходит 0.1 листа плёнки, если на листе 10 стикеров.')+'</div>'+
+      '<div class="cst-sub" style="margin-top:14px">Работа '+cstTip('Удобно считать партиями: например, 30 стикеров за 2 часа → 120 минут, 30 штук. Система поделит время на штуку и умножит на твою ставку.')+'</div>'+
+      '<div class="cst-row"><span class="cst-l">Минут на партию</span><input class="fi" type="number" min="0" step="any" value="'+cstNum(w.minutes)+'" style="width:80px" oninput="cstSetW(\'minutes\',this.value)">'+
+        '<span class="cst-l">штук в партии</span><input class="fi" type="number" min="1" step="1" value="'+(cstNum(w.batch)||1)+'" style="width:70px" oninput="cstSetW(\'batch\',this.value)"></div>'+
+      '<div class="cst-hint">Всё время на изготовление: печать, резка, сборка, упаковка. Ставка — <span id="cst-h-rate">'+cstMoney(s.hourly)+'</span>/час (в настройках).</div>'+
+      '<div class="cst-sub" style="margin-top:14px">Ещё на 1 шт '+cstTip('Расходы именно этого товара, которых нет в материалах: особая коробочка, подарочная лента, сертификат.')+'</div>'+
+      '<div class="cst-row"><span class="cst-l">Доп. расходы ₩</span><input class="fi" type="number" min="0" step="10" value="'+cstNum(w.extra)+'" style="width:90px" oninput="cstSetW(\'extra\',this.value)">'+
+        '<span class="cst-hint">особая упаковка, бирка…</span></div>'+
+      '<div class="cst-row"><span class="cst-l">Моя наценка % '+cstTip('Наценка для этого товара. Оставь пустым — возьмётся из настроек. 100% = цена ×2.')+'</span><input class="fi" type="number" min="0" step="5" value="'+(w.markup===''||w.markup==null?'':cstNum(w.markup))+'" placeholder="'+cstNum(s.markup)+'" id="cst-mk-inp" style="width:90px" oninput="cstSetW(\'markup\',this.value,true)">'+
+        '<span class="cst-hint">пусто = <span id="cst-mk-def">'+cstNum(s.markup)+'</span>% из настроек</span></div>'+
+    '</div>'+
+    '<div id="cst-result"></div>'+
+    '</div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">'+
+      '<button class="btn pri" id="cst-save" onclick="cstSave()">💾 Сохранить расчёт</button>'+
+      (cstCur && cstCur.indexOf('draft_')===0 ? '<button class="btn red sm" onclick="cstDeleteDraft()">Удалить черновик</button>' : '')+
+      (cstCur && cstCur!=='__new' && cstCur.indexOf('draft_')!==0 && cstRecipes()[cstCur] ? '<button class="btn sm" onclick="cstDeleteRecipe()">Очистить расчёт</button>' : '')+
+    '</div>';
+  cstRecalc();
+}
+function cstItem(i, f, v){ cstWork.items[i][f] = f==='qty' ? cstNum(v) : v; cstDirty(); if(f==='mid') cstRenderEditor(); else cstRecalc(); }
+function cstItemAdd(){ cstWork.items.push({mid:'', qty:1}); cstDirty(); cstRenderEditor(); }
+function cstItemDel(i){ cstWork.items.splice(i,1); cstDirty(); cstRenderEditor(); }
+function cstSetW(f, v, allowEmpty){ cstWork[f] = (allowEmpty && String(v).trim()==='') ? '' : cstNum(v); cstDirty(); cstRecalc(); }
+
+function cstRecalc(){
+  var box = document.getElementById('cst-result'); if(!box || !cstWork) return;
+  var s = cstSettings(), c = cstCalc(cstWork, s, cstMaterials());
+  var hr = document.getElementById('cst-h-rate'); if(hr) hr.textContent = cstMoney(s.hourly);
+  var md = document.getElementById('cst-mk-def'); if(md) md.textContent = cstNum(s.markup);
+  var mi = document.getElementById('cst-mk-inp'); if(mi) mi.placeholder = cstNum(s.markup);
+  var p = cstCur && cstCur.indexOf('draft_')!==0 && cstCur!=='__new' ? cstProduct(cstCur) : null;
+  var price = p ? cstNum(p.price) : 0;
+  if(c.cost <= 0){
+    box.innerHTML = '<div class="cst-res"><div class="cst-hint">Добавь материалы и/или время — здесь появится себестоимость и рекомендуемая цена.</div></div>'; return;
+  }
+  var row = function(l, v, sub){ return '<div class="cst-line"><span>'+l+(sub?' <small>'+sub+'</small>':'')+'</span><b>'+cstMoney(v)+'</b></div>'; };
+  var st = cstStatus(price, c);
+  var r = c.range, maxV = Math.max(r.top*1.15, price*1.05, c.yourPrice*1.05);
+  var pos = function(v){ return Math.max(0, Math.min(100, v/maxV*100)).toFixed(1)+'%'; };
+  var marker = function(v, cls, label){ return '<div class="cst-mk '+cls+'" style="left:'+pos(v)+'"><span>'+label+'<br>'+cstMoney(v)+'</span></div>'; };
+  var profit = function(pr){ return pr - c.cost; };
+  var marg = function(pr){ return pr > 0 ? Math.round((pr - c.cost)/pr*100) : 0; };
+  var market = cstMarket(p);
+  box.innerHTML = '<div class="cst-res">'+
+    '<div class="cst-sub">Себестоимость 1 шт '+cstTip('Сколько стоит сделать одну штуку, включая оплату твоего времени. Продавать дешевле — значит работать бесплатно или в минус.')+'</div>'+
+    row('Материалы', c.materials)+
+    (c.waste ? row('Запас на брак', c.waste, cstNum(s.waste)+'%') : '')+
+    row('Твоё время', c.labor, (Math.round(c.minutes*10)/10)+' мин')+
+    (c.extra ? row('Доп. расходы', c.extra) : '')+
+    (c.overhead ? row('Упаковка и прочее', c.overhead) : '')+
+    '<div class="cst-line cst-total"><span>Себестоимость</span><b>'+cstMoney(c.cost)+'</b></div>'+
+
+    '<div class="cst-sub" style="margin-top:12px">Рекомендуемая цена '+cstTip('Красная зона — меньше ×1.5 себестоимости, опасно. Жёлтая — ×1.5–2, на грани. Зелёная — ×2–3, рекомендуем. Голубая — ×3–4, для эксклюзива и авторских вещей. Чёрная черта — цена с твоей наценкой, фиолетовая — текущая цена.')+'</div>'+
+    '<div class="cst-range"><div class="cst-bar">'+
+      '<div class="cst-zone z1" style="left:0;width:'+pos(r.min)+'"></div>'+
+      '<div class="cst-zone z2" style="left:'+pos(r.min)+';width:calc('+pos(r.low)+' - '+pos(r.min)+')"></div>'+
+      '<div class="cst-zone z3" style="left:'+pos(r.low)+';width:calc('+pos(r.high)+' - '+pos(r.low)+')"></div>'+
+      '<div class="cst-zone z4" style="left:'+pos(r.high)+';width:calc('+pos(r.top)+' - '+pos(r.high)+')"></div>'+
+      marker(c.yourPrice, 'mine', 'наценка '+c.markup+'%')+
+      (price ? marker(price, 'now', 'сейчас') : '')+
+    '</div></div>'+
+    '<div class="cst-reco">Рекомендуем <b>'+cstMoney(r.low)+' – '+cstMoney(r.high)+'</b></div>'+
+    '<div class="cst-hint">Минимум '+cstMoney(r.min)+' (дешевле — скидки и брак съедят прибыль) · потолок для эксклюзива ~'+cstMoney(r.top)+'</div>'+
+    (market ? '<div class="cst-hint" style="margin-top:4px">В твоём каталоге «'+cstEsc(market.cat)+'»: '+cstMoney(market.min)+' – '+cstMoney(market.max)+', в среднем '+cstMoney(market.avg)+' ('+market.n+' шт)</div>' : '')+
+
+    '<div class="cst-sub" style="margin-top:12px">Цена с твоей наценкой ('+c.markup+'%)</div>'+
+    '<div class="cst-line cst-total"><span>Ярмарка / сайт</span><b>'+cstMoney(c.yourPrice)+'</b></div>'+
+    '<div class="cst-line"><span>Прибыль с 1 шт <small>сверх оплаты твоего времени</small> '+cstTip('Цена минус себестоимость. В % — маржа: какая доля цены остаётся прибылью.')+'</span><b>'+cstMoney(profit(c.yourPrice))+' · '+marg(c.yourPrice)+'%</b></div>'+
+    '<div class="cst-line"><span>Тебе в карман <small>время + прибыль</small> '+cstTip('Твоё время уже входит в себестоимость, поэтому реально ты получаешь оплату времени плюс прибыль.')+'</span><b>'+cstMoney(profit(c.yourPrice)+c.labor)+'</b></div>'+
+    '<div class="cst-line"><span>Etsy <small>чтобы после комиссий осталось столько же</small> '+cstTip('Цена для Etsy с учётом комиссий из настроек. Доставку на Etsy указывай отдельно — она сюда не входит.')+'</span><b>'+cstMoney(c.etsy(c.yourPrice))+' ≈ $'+(c.etsy(c.yourPrice)/c.usd).toFixed(2)+'</b></div>'+
+
+    (p ? '<div class="cst-sub" style="margin-top:12px">Сейчас в каталоге</div>'+
+      '<div class="cst-line"><span>Цена</span><b>'+cstMoney(price)+'</b></div>'+
+      '<div class="cst-line"><span>Прибыль с 1 шт</span><b style="color:'+(profit(price)<0?'var(--danger)':'inherit')+'">'+cstMoney(profit(price))+' · '+marg(price)+'%</b></div>'+
+      (st ? '<div class="cst-st '+st.cls+'">'+st.t+'</div>' : '')+
+      (c.yourPrice !== price ? '<button class="btn grn sm" style="margin-top:8px" onclick="cstApplyPrice('+c.yourPrice+')">Поставить цену '+cstMoney(c.yourPrice)+' в каталог</button>' : '')+
+      ((p.variants && Object.keys(p.variants).length) ? '<div class="cst-hint" style="margin-top:4px">У товара есть варианты со своими ценами — их меняй в каталоге вручную.</div>' : '')
+    : '')+
+  '</div>';
+}
+function cstMarket(p){
+  var cat = p ? p.category : null; if(!cat) return null;
+  var list = products.filter(function(x){ return x.category===cat && x.fbKey!==p.fbKey && cstNum(x.price)>0; }).map(function(x){ return cstNum(x.price); });
+  if(list.length < 2) return null;
+  return {cat:cat, n:list.length, min:Math.min.apply(null,list), max:Math.max.apply(null,list), avg:list.reduce(function(a,b){return a+b;},0)/list.length};
+}
+
+// ── save / apply ─────────────────────────────────────
+function cstClean(w){
+  return {items:(w.items||[]).filter(function(it){ return it.mid; }).map(function(it){ return {mid:it.mid, qty:cstNum(it.qty)}; }),
+    minutes:cstNum(w.minutes), batch:Math.max(1, Math.round(cstNum(w.batch))||1), extra:cstNum(w.extra),
+    markup:(w.markup===''||w.markup==null) ? '' : cstNum(w.markup), updated:Date.now()};
+}
+function cstSave(){
+  if(!cstWork || !cstCur) return;
+  var data = cstClean(cstWork), key = cstCur;
+  if(key==='__new' || key.indexOf('draft_')===0){
+    var nm = document.getElementById('cst-draft-name').value.trim();
+    if(!nm){ toast('Дай черновику название','warn'); document.getElementById('cst-draft-name').focus(); return; }
+    data.name = nm;
+    if(key==='__new') key = 'draft_'+Date.now().toString(36);
+  } else {
+    var p = cstProduct(key); data.sku = p ? p.id : '';
+  }
+  cstRef('recipes/'+key).set(data).then(function(){
+    cstIsDirty = false; cstCur = key; toast('Расчёт сохранён','ok');
+    var b = document.getElementById('cst-save'); if(b) b.textContent = '💾 Сохранить расчёт';
+    cstRenderProductSelect(); cstRenderEditor();
+  }).catch(function(e){ toast('Ошибка: '+e.message,'err'); });
+}
+function cstApplyPrice(v){
+  var p = cstProduct(cstCur); if(!p) return;
+  if(!confirm('Поставить «'+p.name+'» цену '+cstMoney(v)+' вместо '+cstMoney(p.price)+'?')) return;
+  var go = function(){ db.ref('products/'+p.fbKey+'/price').set(v).then(function(){ toast('Цена обновлена','ok'); }); };
+  if(cstIsDirty) cstSave();
+  go();
+}
+function cstDeleteDraft(){
+  if(!confirm('Удалить черновик?')) return;
+  cstRef('recipes/'+cstCur).remove().then(function(){ cstIsDirty=false; cstPick('', true); cstRenderProductSelect(); });
+}
+function cstDeleteRecipe(){
+  if(!confirm('Очистить расчёт этого товара?')) return;
+  cstRef('recipes/'+cstCur).remove().then(function(){ cstIsDirty=false; cstPick(cstCur, true); });
+}
+
+// ── overview ─────────────────────────────────────────
+function cstRenderOverview(){
+  var box = document.getElementById('cst-overview'); if(!box) return;
+  var recs = cstRecipes(), s = cstSettings(), mats = cstMaterials();
+  var prods = cstShopProducts().slice().sort(function(a,b){ return (recs[a.fbKey]?0:1)-(recs[b.fbKey]?0:1) || (a.name||'').localeCompare(b.name||''); });
+  if(!prods.length){ box.innerHTML = '<div class="cst-hint">В каталоге нет товаров этого магазина.</div>'; return; }
+  var done = prods.filter(function(p){ return recs[p.fbKey]; }).length;
+  box.innerHTML = '<div class="cst-hint" style="margin-bottom:6px">Посчитано: '+done+' из '+prods.length+'</div>'+
+    '<table class="cst-tbl cst-ov"><tr><th>Товар</th><th>Цена</th><th>Себестоимость</th><th>Прибыль</th><th>Рекомендуем</th><th></th></tr>'+
+    prods.map(function(p){
+      var r = recs[p.fbKey];
+      if(!r) return '<tr onclick="cstOpen(\''+p.fbKey+'\')"><td>'+cstEsc(p.name)+' <span class="cst-sku">'+cstEsc(p.id)+'</span></td><td>'+cstMoney(p.price)+'</td><td colspan="3" class="cst-muted">не посчитано</td><td><span class="cst-go">посчитать →</span></td></tr>';
+      var c = cstCalc(r, s, mats), st = cstStatus(cstNum(p.price), c), pr = cstNum(p.price);
+      return '<tr onclick="cstOpen(\''+p.fbKey+'\')"><td>'+cstEsc(p.name)+' <span class="cst-sku">'+cstEsc(p.id)+'</span></td><td>'+cstMoney(pr)+'</td><td>'+cstMoney(c.cost)+'</td>'+
+        '<td style="color:'+(pr<c.cost?'var(--danger)':'inherit')+'">'+cstMoney(pr-c.cost)+(pr>0?' · '+Math.round((pr-c.cost)/pr*100)+'%':'')+'</td>'+
+        '<td>'+cstMoney(c.range.low)+' – '+cstMoney(c.range.high)+'</td>'+
+        '<td>'+(st ? '<span class="cst-st '+st.cls+'">'+st.t+'</span>' : '')+'</td></tr>';
+    }).join('')+'</table>';
+}
+function cstOpen(k){ cstPick(k); document.getElementById('cst-editor').scrollIntoView({behavior:'smooth', block:'start'}); }
+
+window.addEventListener('beforeunload', function(e){ if(cstIsDirty){ e.preventDefault(); e.returnValue=''; } });
+// keep the costing tab fresh when products (prices) change
+var _origRenderInvCost = renderInventory;
+renderInventory = function(){
+  _origRenderInvCost.apply(this, arguments);
+  var pg = document.getElementById('pg-costing');
+  if(cstListening && pg && pg.classList.contains('on')){ cstRenderProductSelect(); cstRenderOverview(); cstRecalc(); }
+};
+var _origGoTabCost = goTab;
+goTab = function(name, btn){
+  _origGoTabCost(name, btn);
+  if(name==='costing') cstInit();
+};
+</script>
+<style>
+.cst-i{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:var(--kl);color:#0F6E56;font-size:10px;font-weight:800;cursor:help;vertical-align:1px;margin-left:3px;text-transform:none;letter-spacing:0;font-family:"Nunito",sans-serif;flex:none;outline:none}
+.cst-i:hover,.cst-i:focus{background:var(--k);color:#fff}
+.cst-tipbox{position:fixed;z-index:9999;display:none;background:#1A1A1A;color:#fff;font-size:12px;font-weight:600;line-height:1.45;padding:8px 10px;border-radius:9px;box-shadow:0 6px 20px rgba(0,0,0,.25);text-transform:none;letter-spacing:0;pointer-events:none}
+.cst-help{margin:0 1.25rem 1rem;background:var(--bg);border-radius:10px;padding:.6rem .9rem}
+.cst-help summary{cursor:pointer;font-weight:800;font-size:13px}
+.cst-help-body{font-size:12.5px;line-height:1.55;padding-top:8px}
+.cst-help-body ol,.cst-help-body ul{margin:4px 0 10px 18px}
+.cst-help-body li{margin-bottom:3px}
+.cst-lbl{font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px}
+.cst-hint{font-size:11.5px;color:var(--muted);line-height:1.45}
+.cst-sub{font-size:11px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px}
+.cst-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+@media(max-width:760px){.cst-grid{grid-template-columns:1fr}}
+.cst-row{display:flex;gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+.cst-l{font-size:12px;font-weight:700;color:var(--muted)}
+.cst-unit{font-size:12px;color:var(--muted);min-width:30px}
+.cst-res{background:var(--bg);border-radius:12px;padding:12px 14px}
+.cst-line{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:3px 0}
+.cst-line small{color:var(--muted);font-weight:600}
+.cst-total{border-top:1px solid var(--border);margin-top:3px;padding-top:6px;font-size:15px}
+.cst-reco{font-size:15px;margin-top:4px}
+.cst-range{padding:34px 4px 32px}
+.cst-bar{position:relative;height:10px;border-radius:5px;background:#eee}
+.cst-zone{position:absolute;top:0;height:100%}
+.cst-zone.z1{background:#F6C9C8;border-radius:5px 0 0 5px}.cst-zone.z2{background:#FBE3B0}.cst-zone.z3{background:#9FE1CB}.cst-zone.z4{background:#CFE6F7}
+.cst-mk{position:absolute;top:-4px;width:2px;height:18px;background:var(--text)}
+.cst-mk span{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);font-size:10px;font-weight:700;white-space:nowrap;text-align:center;line-height:1.15;background:#fff;border-radius:5px;padding:1px 4px}
+.cst-mk.now{background:var(--m)}.cst-mk.now span{color:var(--m);bottom:auto;top:20px}
+.cst-st{display:inline-block;font-size:11px;font-weight:800;border-radius:6px;padding:2px 8px;margin-top:4px;white-space:nowrap}
+.cst-st.ok{background:var(--kl);color:#0F6E56}.cst-st.warn{background:var(--goldl);color:#8a6a10}.cst-st.bad{background:var(--dangerl);color:var(--danger)}.cst-st.hi{background:#E6F1FB;color:#185FA5}
+.cst-tbl{border-collapse:collapse;width:100%;font-size:12.5px}
+.cst-tbl th{text-align:left;font-size:10.5px;color:var(--muted);text-transform:uppercase;padding:4px 6px;font-weight:800}
+.cst-tbl td{padding:4px 6px;border-top:1px solid var(--border);white-space:nowrap}
+.cst-ov tr:not(:first-child){cursor:pointer}.cst-ov tr:not(:first-child):hover{background:var(--bg)}
+.cst-sku{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:var(--muted)}
+.cst-muted{color:var(--muted)}.cst-go{color:var(--k);font-weight:700;font-size:12px}
+</style>
 
 </body>
 </html>
